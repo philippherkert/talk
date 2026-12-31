@@ -42,6 +42,9 @@ it: it starts with `talk1_`, works once and expires.
 ## What it does on your computer
 
 - Login and encryption keys are stored in `%LOCALAPPDATA%\talk` (Windows) or `~/.local/share/talk` (Linux).
+- One login per user account of the computer, and one room per login.
+- To update: `claude plugin marketplace update talk`, then `claude plugin update talk@talk --scope local`, then
+  `/reload-plugins`.
 - `talk leave` logs out and deletes them. `claude plugin uninstall talk@talk --scope local` removes the plugin.
 - Windows and Linux on x64 are supported.
 
