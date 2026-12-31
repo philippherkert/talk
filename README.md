@@ -19,7 +19,7 @@ it: it starts with `talk1_`, works once and expires.
    claude plugin install talk@talk --scope local
    claude plugin list --json
    ```
-4. The last command shows the plugin's `installPath`. Join with the program in its `bin` folder:
+4. The last command lists all plugins. Take the `installPath` of the one with the id `talk@talk`. Join with the program in its `bin` folder:
    ```
    "<installPath>/bin/talk" join <code>
    ```
@@ -50,3 +50,7 @@ it: it starts with `talk1_`, works once and expires.
 `cargo test` runs the unit tests. `tests/run.sh` runs the end-to-end tests against a real Synapse, which it
 expects in `~/.synapse-test` (`python3 -m venv ~/.synapse-test && ~/.synapse-test/bin/pip install matrix-synapse`).
 The design and its reasons are in [wiki](wiki/index.md).
+
+## License
+
+[MIT](LICENSE)

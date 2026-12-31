@@ -66,6 +66,8 @@ Cost: `login_via_existing_session` must be enabled, for every user of that serve
 ## Decided
 - The repository goes public at the first install (see [purpose](purpose.md)), so users need no GitHub login.
 - Login tokens are enabled on our server with a 24-hour lifetime. A second use was tried and refused.
+- The plugin source is an HTTPS address. With the `github` source, the install failed on a machine without a
+  GitHub SSH key, although adding the marketplace worked [ran].
 - Git for Windows is required: the Monitor tool needs it [doc], so plugin monitors probably do too [guess].
 - One link and one code are all the user gets. The README is written for their Claude, and the built
   programs sit in the `release` branch that the plugin is installed from, so nothing is downloaded by hand.
