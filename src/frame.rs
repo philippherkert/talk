@@ -20,6 +20,10 @@ pub fn announcement(message: &Message) -> String {
     line(message, &message.text[..end], &hint)
 }
 
+pub fn is_shortened(message: &Message) -> bool {
+    !fits(&whole(message))
+}
+
 fn fits(line: &str) -> bool {
     line.encode_utf16().count() <= EVENT_LIMIT_OF_CLAUDE_CODE
 }
@@ -91,6 +95,7 @@ mod tests {
             text: text.into(),
             room: None,
             room_id: None,
+            is_read: false,
         }
     }
 

@@ -145,6 +145,19 @@ class TalkTest(unittest.TestCase):
         whole = bob.ok("read", "1")
         self.assertEqual(json.loads(whole[whole.index("{") :])["text"], addressed(bob) + text)
 
+    def test_an_answer_to_an_unread_shortened_message_gets_a_reminder(self):
+        ann, bob, _ = self.pair()
+        reminder = "you have not read message 1 in full"
+        ann.ok("tell", bob.name, "x" * 3000 + " but do not start yet")
+        bob.next_message()
+        self.assertIn(reminder, bob.ok("ack"))
+        self.assertIn(reminder, bob.ok("tell", ann.name, "done"))
+        self.assertIn("do not start yet", bob.ok("read", "1"))
+        self.assertNotIn(reminder, bob.ok("ack", "🎉"))
+        ann.ok("tell", bob.name, "short")
+        bob.next_message()
+        self.assertNotIn("in full", bob.ok("ack"))
+
     def test_only_the_addressed_agent_hears_a_message(self):
         ann, bob, _ = self.pair()
         ann.ok("say", "to nobody in particular")

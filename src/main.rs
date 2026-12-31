@@ -26,7 +26,7 @@ use std::{
 use code::JoinCode;
 use home::{Home, Status};
 use homes::Homes;
-use inbox::Delivered;
+use inbox::Message;
 use log::Log;
 use mention::Member;
 use outbox::{Item, Outcome};
@@ -162,7 +162,11 @@ async fn tell(room: Option<&str>, who: &str, text: &str) -> Result<()> {
         .split(',')
         .map(|name| mention::resolve(name.trim(), &room.members))
         .collect::<Result<Vec<_>>>()?;
-    write(&home, room, text, &ids).await
+    write(&home, room, text, &ids).await?;
+    if let Ok(Some(message)) = last_message(&home) {
+        remind_to_read(&message);
+    }
+    Ok(())
 }
 
 async fn write(home: &Home, room: &RoomView, text: &str, to: &[String]) -> Result<()> {
@@ -180,7 +184,9 @@ async fn write(home: &Home, room: &RoomView, text: &str, to: &[String]) -> Resul
 
 fn read(number: &str) -> Result<()> {
     let archive = Homes::open()?.current()?.archive()?;
-    let message = archive.read(message_number(number)?)?;
+    let mut message = archive.read(message_number(number)?)?;
+    message.is_read = true;
+    archive.put(&message)?;
     println!("{}", frame::whole(&message));
     Ok(())
 }
@@ -208,33 +214,36 @@ fn show_log(room: Option<&str>, count: usize) -> Result<()> {
 async fn ack(number: Option<u64>, emoji: &str) -> Result<()> {
     let home = Homes::open()?.current()?;
     let status = live_status(&home).await?;
-    let target = match number {
-        Some(number) => older_message(&home, &status, number)?,
-        None => account::load_inbox(&home)?
-            .last
-            .context("no message has been delivered to you yet")?,
+    let message = match number {
+        Some(number) => home.archive()?.read(number)?,
+        None => last_message(&home)?.context("no message has been delivered to you yet")?,
+    };
+    let room = match &message.room_id {
+        Some(id) => id,
+        None => &rooms::choose(&status.rooms, message.room.as_deref())?.id,
     };
     let item = Item::Reaction {
-        room: target.room,
-        event: target.event,
+        room: room.clone(),
+        event: message.id.clone(),
         key: emoji.to_owned(),
     };
     println!("sent {}", submit(&home, &item).await?);
+    remind_to_read(&message);
     Ok(())
 }
 
-fn older_message(home: &Home, status: &Status, number: u64) -> Result<Delivered> {
-    let message = home.archive()?.read(number)?;
-    let room = match message.room_id {
-        Some(id) => id,
-        None => rooms::choose(&status.rooms, message.room.as_deref())?
-            .id
-            .clone(),
-    };
-    Ok(Delivered {
-        room,
-        event: message.id,
-    })
+fn last_message(home: &Home) -> Result<Option<Message>> {
+    match account::load_inbox(home)?.last_number {
+        0 => Ok(None),
+        number => home.archive()?.read(number).map(Some),
+    }
+}
+
+fn remind_to_read(message: &Message) {
+    if frame::is_shortened(message) && !message.is_read {
+        let number = message.number;
+        println!("you have not read message {number} in full; do it now: talk read {number}");
+    }
 }
 
 async fn submit(home: &Home, item: &Item) -> Result<String> {

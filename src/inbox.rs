@@ -9,17 +9,9 @@ pub struct Inbox {
     #[serde(default)]
     pub delivered: Vec<String>,
     #[serde(default)]
-    pub last: Option<Delivered>,
-    #[serde(default)]
     pub last_number: u64,
     #[serde(default)]
     pub undecryptable: Vec<Held>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Delivered {
-    pub room: String,
-    pub event: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,11 +27,7 @@ impl Inbox {
         !self.delivered.iter().any(|known| known == event_id)
     }
 
-    pub fn remember(&mut self, message: &Message, room: &str) {
-        self.last = Some(Delivered {
-            room: room.to_owned(),
-            event: message.id.clone(),
-        });
+    pub fn remember(&mut self, message: &Message) {
         self.last_number = message.number;
         self.delivered.push(message.id.clone());
         let excess = self.delivered.len().saturating_sub(REMEMBERED);
@@ -71,6 +59,8 @@ pub struct Message {
     pub room: Option<String>,
     #[serde(default)]
     pub room_id: Option<String>,
+    #[serde(default)]
+    pub is_read: bool,
 }
 
 pub fn addressed_message(event: &Value, me: &str, number: u64) -> Option<Message> {
@@ -88,6 +78,7 @@ pub fn addressed_message(event: &Value, me: &str, number: u64) -> Option<Message
         text: text.to_owned(),
         room: None,
         room_id: None,
+        is_read: false,
     })
 }
 
@@ -137,6 +128,7 @@ mod tests {
                 text: "hi".into(),
                 room: None,
                 room_id: None,
+                is_read: false,
             })
         );
     }
@@ -172,17 +164,15 @@ mod tests {
     fn memory_of_delivered_messages_is_bounded_and_keeps_the_newest() {
         let mut inbox = Inbox::default();
         for n in 0..REMEMBERED + 5 {
-            inbox.remember(
-                &Message {
-                    number: n as u64,
-                    id: n.to_string(),
-                    from: String::new(),
-                    text: String::new(),
-                    room: None,
-                    room_id: None,
-                },
-                "!r",
-            );
+            inbox.remember(&Message {
+                number: n as u64,
+                id: n.to_string(),
+                from: String::new(),
+                text: String::new(),
+                room: None,
+                room_id: None,
+                is_read: false,
+            });
         }
         assert_eq!(inbox.delivered.len(), REMEMBERED);
         assert!(inbox.is_new("0"));

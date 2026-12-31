@@ -56,6 +56,7 @@ mod tests {
                 text: format!("text {number}"),
                 room: None,
                 room_id: None,
+                is_read: false,
             };
             archive.put(&message).unwrap();
         }

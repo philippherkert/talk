@@ -199,7 +199,7 @@ impl Listener<'_> {
         message.room_id = Some(room.to_string());
         self.archive.put(&message)?;
         print_message(&message)?;
-        inbox.remember(&message, room.as_str());
+        inbox.remember(&message);
         account::save_inbox(self.home, inbox)?;
         self.outbox.put(&Item::Reaction {
             room: room.to_string(),
