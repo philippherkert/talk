@@ -326,11 +326,14 @@ impl Listener<'_> {
 
     async fn look_around(&self) {
         let ids = self.rooms();
-        let named: Vec<(String, Option<String>)> = ids
+        let named: Vec<(String, Vec<String>)> = ids
             .iter()
             .map(|id| {
                 let room = self.account.client.get_room(id);
-                (id.to_string(), room.and_then(|room| room.name()))
+                (
+                    id.to_string(),
+                    room.map(|room| names(&room)).unwrap_or_default(),
+                )
             })
             .collect();
         let mut views = vec![];
@@ -390,6 +393,11 @@ impl Listener<'_> {
             *problem = text;
         }
     }
+}
+
+fn names(room: &Room) -> Vec<String> {
+    let address = room.canonical_alias().map(|a| a.alias().to_owned());
+    room.name().into_iter().chain(address).collect()
 }
 
 async fn members(room: &Room) -> Vec<Member> {

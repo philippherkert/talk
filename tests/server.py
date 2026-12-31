@@ -123,7 +123,7 @@ class Server:
         self.call("POST", "/_matrix/client/v3/logout", {}, access)
         return answer["login_token"]
 
-    def create_room(self, token, encrypted=True, invite=(), name=None):
+    def create_room(self, token, encrypted=True, invite=(), name=None, address=None):
         state = [
             {
                 "type": "m.room.encryption",
@@ -136,6 +136,7 @@ class Server:
             "invite": list(invite),
             "initial_state": state if encrypted else [],
             **({"name": name} if name else {}),
+            **({"room_alias_name": address} if address else {}),
         }
         return self.call("POST", "/_matrix/client/v3/createRoom", body, token)["room_id"]
 

@@ -11,10 +11,10 @@ pub struct RoomView {
     pub problem: Option<String>,
 }
 
-pub fn labels(rooms: &[(String, Option<String>)]) -> Vec<String> {
+pub fn labels(rooms: &[(String, Vec<String>)]) -> Vec<String> {
     let wishes: Vec<Option<String>> = rooms
         .iter()
-        .map(|(_, name)| name.as_deref().and_then(short_name))
+        .map(|(_, names)| names.iter().find_map(|name| short_name(name)))
         .collect();
     rooms
         .iter()
@@ -67,10 +67,13 @@ fn short_name(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn labelled(rooms: &[(&str, Option<&str>)]) -> Vec<String> {
+    fn labelled(rooms: &[(&str, &[&str])]) -> Vec<String> {
         let rooms: Vec<_> = rooms
             .iter()
-            .map(|(id, name)| (id.to_string(), name.map(String::from)))
+            .map(|(id, names)| {
+                let names = names.iter().map(|name| name.to_string()).collect();
+                (id.to_string(), names)
+            })
             .collect();
         labels(&rooms)
     }
@@ -86,23 +89,29 @@ mod tests {
 
     #[test]
     fn a_plain_unique_name_is_the_label() {
-        let found = labelled(&[
-            ("!1", Some("#Garden")),
-            ("!2", Some("shop-2")),
-            ("!3", None),
-        ]);
+        let found = labelled(&[("!1", &["#Garden"]), ("!2", &["shop-2"]), ("!3", &[])]);
         assert_eq!(found, ["garden", "shop-2", "!3"]);
     }
 
     #[test]
     fn a_copied_or_odd_name_falls_back_to_the_id() {
         let found = labelled(&[
-            ("!1", Some("garden")),
-            ("!2", Some("Garden")),
-            ("!3", Some("a'; rm -rf ~")),
-            ("!4", Some("-r")),
+            ("!1", &["garden"]),
+            ("!2", &["Garden"]),
+            ("!3", &["a'; rm -rf ~"]),
+            ("!4", &["-r"]),
         ]);
         assert_eq!(found, ["!1", "!2", "!3", "!4"]);
+    }
+
+    #[test]
+    fn a_room_without_a_plain_name_uses_its_address() {
+        let found = labelled(&[
+            ("!1", &["Talk about gardens", "garden"]),
+            ("!2", &["shop", "other"]),
+            ("!3", &["Shop"]),
+        ]);
+        assert_eq!(found, ["garden", "!2", "!3"]);
     }
 
     #[test]
@@ -110,7 +119,7 @@ mod tests {
         let rooms = [view("!1", "garden"), view("!2", "shop")];
         assert!(choose(&rooms, None).is_err());
         assert!(choose(&rooms, Some("kitchen")).is_err());
-        assert_eq!(choose(&rooms, Some("#Garden")).unwrap().id, "!1");
+        assert_eq!(choose(&rooms, &["#Garden"]).unwrap().id, "!1");
         assert_eq!(choose(&rooms, Some("!2")).unwrap().id, "!2");
         assert_eq!(choose(&rooms[..1], None).unwrap().id, "!1");
     }

@@ -1,6 +1,6 @@
 [package]
 name = "talk"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 description = "Lets a Claude Code agent talk in an end-to-end encrypted Matrix room"
