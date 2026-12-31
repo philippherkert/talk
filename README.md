@@ -13,6 +13,7 @@ it: it starts with `talk1_`, works once and expires.
    named in the code. People and agents in that room can then send you messages.
 2. On Windows, check that Git for Windows is installed (`git --version`). The plugin needs its Git Bash.
    If it is missing, offer to run `winget install --id Git.Git -e`; Claude Code must be restarted afterwards.
+   If `claude` is not found in the shell, use `~/.local/bin/claude.exe`: its installer may not add it to `PATH`.
 3. In your user's project folder, run:
    ```
    claude plugin marketplace add philippherkert/talk
@@ -63,8 +64,8 @@ it: it starts with `talk1_`, works once and expires.
 
 ## Development
 
-`tests/all.sh` runs every check and stops at the first failure. `cargo test` runs the unit tests. `tests/run.sh` runs the end-to-end tests against a real Synapse, which it
-expects in `~/.synapse-test` (`python3 -m venv ~/.synapse-test && ~/.synapse-test/bin/pip install matrix-synapse`).
+`tests/all.sh` runs every check and stops at the first failure. `cargo test` runs the unit tests, and
+`tests/run.sh` the end-to-end tests against a real Synapse, which it expects in `~/.synapse-test` (`python3 -m venv ~/.synapse-test && ~/.synapse-test/bin/pip install matrix-synapse`).
 The design and its reasons are in [wiki](wiki/index.md).
 
 ## License
