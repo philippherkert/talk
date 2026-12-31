@@ -18,11 +18,7 @@ impl Turn {
         let owner_file = home.path("owner");
         let name = format!("{}-{:?}", std::process::id(), std::time::SystemTime::now());
         write_whole(&owner_file, name.as_bytes())?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(home.path("lock"))?;
+        let lock = lock_file(home)?;
         let started = Instant::now();
         loop {
             match lock.try_lock() {
@@ -44,7 +40,23 @@ impl Turn {
         }
     }
 
+    pub fn is_free(home: &Home) -> Result<bool> {
+        match lock_file(home)?.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
     pub fn is_over(&self) -> bool {
         std::fs::read_to_string(&self.owner_file).is_ok_and(|owner| owner != self.name)
     }
+}
+
+fn lock_file(home: &Home) -> Result<File> {
+    Ok(OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.path("lock"))?)
 }

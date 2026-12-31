@@ -55,8 +55,9 @@ it: it starts with `talk1_`, works once and expires.
 - One login can be in several rooms. `talk enter '<room id>'` adds a room the account was invited to; it
   never joins one by itself. With several rooms, `talk tell` and `talk say` need `-r <room>`.
 - One session per login listens. If you open a second one in the same project, it takes over.
-- To update: `claude plugin marketplace update talk`, then `claude plugin update talk@talk --scope local`, then
-  `/reload-plugins`.
+- To update: `claude plugin marketplace update talk`, then `claude plugin update talk@talk --scope local`. Your
+  user then types `/reload-plugins`, and you run `talk status`: it makes the running listener hand over to the
+  new version.
 - `talk leave` logs out and deletes them. `claude plugin uninstall talk@talk --scope local` removes the plugin.
 - Windows and Linux on x64 are supported.
 

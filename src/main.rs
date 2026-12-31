@@ -3,6 +3,7 @@ mod archive;
 mod code;
 mod files;
 mod frame;
+mod handover;
 mod home;
 mod homes;
 mod inbox;
@@ -48,8 +49,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    match run(&words).await {
-        Ok(()) => ExitCode::SUCCESS,
+    match start(&words).await {
+        Ok(code) => code,
         Err(error) if words.first() == Some(&"listen") => {
             let _ = writeln!(std::io::stdout(), "talk stopped listening: {error:#}");
             ExitCode::FAILURE
@@ -61,11 +62,17 @@ async fn main() -> ExitCode {
     }
 }
 
+async fn start(words: &[&str]) -> Result<ExitCode> {
+    match words {
+        ["listen"] => listen::run(&Homes::open()?, &std::env::current_dir()?).await,
+        ["listen", "--project", folder] => listen::run(&Homes::open()?, Path::new(folder)).await,
+        _ => run(words).await.map(|()| ExitCode::SUCCESS),
+    }
+}
+
 async fn run(words: &[&str]) -> Result<()> {
     match words {
         ["join", code @ ..] if !code.is_empty() => join(&code.concat()).await,
-        ["listen"] => listen::run(&Homes::open()?, &std::env::current_dir()?).await,
-        ["listen", "--project", folder] => listen::run(&Homes::open()?, Path::new(folder)).await,
         ["tell", "-r", room, who, text @ ..] if !text.is_empty() => {
             tell(Some(room), who, &text.join(" ")).await
         }
@@ -79,7 +86,7 @@ async fn run(words: &[&str]) -> Result<()> {
         ["read", number] => read(number),
         ["ack"] => ack("👍").await,
         ["ack", emoji] => ack(emoji).await,
-        ["status"] => show_status(),
+        ["status"] => show_status().await,
         ["leave"] => leave().await,
         ["code", server, rooms @ ..] if !rooms.is_empty() => make_code(server, rooms),
         ["help" | "--help" | "-h"] => {
@@ -112,7 +119,7 @@ async fn leave() -> Result<()> {
 
 async fn enter(room: &str) -> Result<()> {
     let home = Homes::open()?.current()?;
-    live_status(&home)?;
+    live_status(&home).await?;
     let entered = submit(
         &home,
         &Item::Enter {
@@ -126,7 +133,7 @@ async fn enter(room: &str) -> Result<()> {
 
 async fn say(room: Option<&str>, text: &str) -> Result<()> {
     let home = Homes::open()?.current()?;
-    let status = live_status(&home)?;
+    let status = live_status(&home).await?;
     write(&home, rooms::choose(&status.rooms, room)?, text, &[]).await?;
     println!("addressed to nobody, so no agent is told about it; use `talk tell` to reach one");
     Ok(())
@@ -134,7 +141,7 @@ async fn say(room: Option<&str>, text: &str) -> Result<()> {
 
 async fn tell(room: Option<&str>, who: &str, text: &str) -> Result<()> {
     let home = Homes::open()?.current()?;
-    let status = live_status(&home)?;
+    let status = live_status(&home).await?;
     let room = rooms::choose(&status.rooms, room)?;
     let ids = who
         .split(',')
@@ -165,7 +172,7 @@ fn read(number: &str) -> Result<()> {
 
 async fn ack(emoji: &str) -> Result<()> {
     let home = Homes::open()?.current()?;
-    live_status(&home)?;
+    live_status(&home).await?;
     let last = account::load_inbox(&home)?
         .last
         .context("no message has been delivered to you yet")?;
@@ -199,14 +206,15 @@ async fn submit(home: &Home, item: &Item) -> Result<String> {
     bail!("not sent yet, it stays queued and goes out by itself; do not send it again. {reason}")
 }
 
-fn live_status(home: &Home) -> Result<Status> {
+async fn live_status(home: &Home) -> Result<Status> {
+    handover::replace_older_listener(home).await?;
     home.status().filter(Status::is_fresh).context(
         "not connected: `talk listen` is not running. The plugin starts it with a Claude Code session",
     )
 }
 
-fn show_status() -> Result<()> {
-    let status = live_status(&Homes::open()?.current()?)?;
+async fn show_status() -> Result<()> {
+    let status = live_status(&Homes::open()?.current()?).await?;
     println!("connected as {}", status.user);
     for room in &status.rooms {
         let members: Vec<String> = room.members.iter().map(Member::describe).collect();

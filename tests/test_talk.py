@@ -377,6 +377,18 @@ class TalkTest(unittest.TestCase):
         bob.ok("tell", ann.name, "still me")
         self.assertIn("still me", ann.next_message()["text"])
 
+    def test_an_older_listener_hands_over_without_a_new_session(self):
+        ann, bob, _ = self.pair()
+        same_session = bob.process
+        (bob.home / "listener.json").write_text('{"version":"0.0.1"}')
+        bob.ok("tell", ann.name, "sent by the newer command")
+        self.assertIn("newer command", ann.next_message()["text"])
+        self.assertNotIn("0.0.1", (bob.home / "listener.json").read_text())
+        self.assertIsNone(same_session.poll())
+        ann.ok("tell", bob.name, "heard after the handover")
+        self.assertIn("after the handover", bob.next_message()["text"])
+        self.assertIsNone(bob.hears_nothing())
+
     def test_a_shown_name_works_unless_it_fits_two_members(self):
         ann, bob, _ = self.pair()
         path = f"/_matrix/client/v3/profile/{bob.id}/displayname"

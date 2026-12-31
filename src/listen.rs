@@ -10,12 +10,20 @@ use matrix_sdk::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::Write, path::Path, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    io::Write,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Mutex,
+    time::Duration,
+};
 
 use crate::{
     account::{self, Account},
     archive::Archive,
     frame::announcement,
+    handover,
     home::{Home, Status, unix_now},
     homes::Homes,
     inbox::{Inbox, Message, addressed_message},
@@ -32,8 +40,13 @@ const KEY_PATIENCE: u64 = 24 * 60 * 60;
 
 type News = Vec<(OwnedRoomId, TimelineEvent)>;
 
-pub async fn run(homes: &Homes, project: &Path) -> Result<()> {
-    let home = &wait_for_login(homes, project).await?;
+pub async fn run(homes: &Homes, project: &Path) -> Result<ExitCode> {
+    let home = wait_for_login(homes, project).await?;
+    let program = listen_until_replaced(&home).await?;
+    handover::continue_as(&program, project)
+}
+
+async fn listen_until_replaced(home: &Home) -> Result<PathBuf> {
     let turn = Turn::take_over(home, Duration::from_secs(90)).await?;
     let account = resume_patiently(home, &turn).await?;
     let listener = Listener {
@@ -47,10 +60,12 @@ pub async fn run(homes: &Homes, project: &Path) -> Result<()> {
         account,
     };
     listener.look_around().await;
+    handover::announce(home)?;
     tokio::select! {
-        result = listener.receive() => result,
-        result = listener.send() => result,
-        result = listener.report() => result,
+        result = listener.receive() => result.and_then(|()| bail!("receiving ended")),
+        result = listener.send() => result.and_then(|()| bail!("sending ended")),
+        result = listener.report() => result.and_then(|()| bail!("reporting ended")),
+        program = handover::successor(home) => Ok(program),
         () = until_over(&turn) => bail!("a newer session took over"),
     }
 }
