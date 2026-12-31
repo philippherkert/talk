@@ -35,7 +35,7 @@ use crate::{
     turn::Turn,
 };
 
-const TICK: Duration = Duration::from_millis(500);
+const TICK: Duration = Duration::from_millis(100);
 const PAUSE_AFTER_ERROR: Duration = Duration::from_secs(5);
 const LONG_POLL: Duration = Duration::from_secs(25);
 const KEY_PATIENCE: u64 = 24 * 60 * 60;
