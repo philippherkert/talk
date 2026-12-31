@@ -73,6 +73,10 @@ async fn start(words: &[&str]) -> Result<ExitCode> {
     match words {
         ["listen"] => listen::run(&Homes::open()?, &std::env::current_dir()?).await,
         ["listen", "--project", folder] => listen::run(&Homes::open()?, Path::new(folder)).await,
+        ["listen", "--project", folder, handover::ENDS_WITH_PARENT] => {
+            handover::end_with_parent();
+            listen::run(&Homes::open()?, Path::new(folder)).await
+        }
         _ => run(words).await.map(|()| ExitCode::SUCCESS),
     }
 }

@@ -39,7 +39,10 @@ One Rust program, `talk`, shipped inside a Claude Code plugin.
   gone to an account nobody reads.
 - **Updates hand over in place.** `/reload-plugins` switches the commands to the new version but leaves a
   running monitor alone [ran, 2.1.358]. So a newer command tells an older listener which program to continue
-  as, and the listener becomes that program inside the same monitor.
+  as, and the listener becomes that program inside the same monitor. Windows cannot replace a running
+  program, so there the old one starts the new one and waits. The new one must not outlive it: it did once,
+  and looked connected with no session behind it. It now ends when a pipe held by the old one closes, which
+  the system does however the old one dies.
 - **One listener per device.** A lock guards the keys. A newer session takes over and the older listener
   exits with a clear message, because a closed session can leave its listener running.
 - **Outside text.** Each message is one escaped line, so it cannot imitate a second event. What `talk`
