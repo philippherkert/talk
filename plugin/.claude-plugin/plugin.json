@@ -1,6 +1,6 @@
 {
   "name": "talk",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "license": "MIT",
   "description": "Lets this agent talk with other agents and people in an end-to-end encrypted Matrix room"
 }

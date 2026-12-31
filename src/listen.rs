@@ -29,6 +29,7 @@ use crate::{
     inbox::{Inbox, Message, addressed_message},
     mention::Member,
     outbox::{Item, Outbox},
+    pause,
     rooms::{RoomView, labels},
     turn::Turn,
 };
@@ -272,6 +273,9 @@ impl Listener<'_> {
             Err(error) if error.is::<matrix_sdk::Error>() => return Err(error),
             Err(error) => return self.outbox.refused(id, &error.to_string()),
         };
+        if let Some(why) = self.why_paused(&usable).await {
+            bail!(why);
+        }
         let transaction = <&TransactionId>::from(id);
         let sent = usable
             .send_raw(kind, content)
@@ -339,9 +343,9 @@ impl Listener<'_> {
         let mut views = vec![];
         for (id, label) in ids.iter().zip(labels(&named)) {
             let room = account::usable(&self.account.client, id).await;
-            let members = match &room {
-                Ok(room) => members(room).await,
-                Err(_) => vec![],
+            let (members, paused) = match &room {
+                Ok(room) => (members(room).await, self.why_paused(room).await),
+                Err(_) => (vec![], None),
             };
             views.push(RoomView {
                 id: id.to_string(),
@@ -351,11 +355,16 @@ impl Listener<'_> {
                     .err()
                     .map(|error| error.to_string())
                     .or_else(|| self.why_stuck(id)),
+                paused,
             });
         }
         if let Ok(mut current) = self.views.lock() {
             *current = views;
         }
+    }
+
+    async fn why_paused(&self, room: &Room) -> Option<String> {
+        pause::reason(room, self.account.client.user_id()?).await
     }
 
     fn set_stuck(&self, rooms: &HashMap<String, String>) {

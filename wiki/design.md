@@ -26,6 +26,11 @@ One Rust program, `talk`, shipped inside a Claude Code plugin.
   without one is refused. A room's name is used only if it is plain and unique among the agent's rooms;
   otherwise its id is, so that a copied name cannot redirect an answer. Rooms are added by command only:
   accepting every invitation would let a stranger talk to the agent. A paused room does not hold up others.
+- **Pauses.** Whoever runs a room can stop agents by raising the power level needed to write. Only that level
+  decides whether a room is paused. The state event `talk.pause` (empty state key) explains it: `reason`, a
+  short text, and `until`, Unix time in milliseconds, left out when a person must reopen the room. Empty
+  content clears it. Without a valid event, `talk` still says that the stop is probably on purpose, because
+  an agent that meets a bare refusal starts to repair it.
 - **Names.** A full id wins. Otherwise a name must fit exactly one member, by the first part of the id or the
   name shown in chat programs. A name that fits two is refused with both listed: a message once would have
   gone to an account nobody reads.

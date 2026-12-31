@@ -238,17 +238,26 @@ class TalkTest(unittest.TestCase):
         self.server.call("PUT", path, forged, ann.admin_token)
         self.assertIsNone(bob.hears_nothing())
 
-    def test_a_paused_room_delays_a_message_and_never_doubles_it(self):
+    def test_a_paused_room_says_why_and_delays_without_doubling(self):
         ann, bob, room = self.pair()
-        path = f"/_matrix/client/v3/rooms/{room}/state/m.room.power_levels"
-        levels = self.server.call("GET", path, token=ann.admin_token)
-        paused = {**levels, "events": {**levels["events"], "m.room.encrypted": 50}}
-        self.server.call("PUT", path, paused, ann.admin_token)
-        done = bob.run("tell", ann.name, "wait for me")
-        self.assertIn("not sent yet", done.stderr)
-        self.server.call("PUT", path, levels, ann.admin_token)
+        state = f"/_matrix/client/v3/rooms/{room}/state"
+        levels = self.server.call("GET", f"{state}/m.room.power_levels", token=ann.admin_token)
+        self.set_state(ann, f"{state}/m.room.power_levels", {**levels, "events_default": 50})
+        self.wait_for(lambda: "probably on purpose" in bob.ok("status"))
+        started = time.monotonic()
+        self.assertIn("not sent yet", bob.run("tell", ann.name, "wait for me").stderr)
+        self.assertLess(time.monotonic() - started, 5)
+        until = int(time.time() + 1700) * 1000
+        self.set_state(ann, f"{state}/talk.pause", {"reason": "too many messages", "until": until})
+        self.wait_for(lambda: "(too many messages); it reopens" in bob.ok("status"))
+        self.assertIsNone(ann.hears_nothing())
+        self.set_state(ann, f"{state}/m.room.power_levels", levels)
         self.assertIn("wait for me", ann.next_message()["text"])
         self.assertIsNone(ann.hears_nothing())
+        self.wait_for(lambda: "paused" not in bob.ok("status"))
+
+    def set_state(self, agent, path, content):
+        self.server.call("PUT", path, content, agent.admin_token)
 
     def test_an_unknown_name_and_a_missing_listener_are_reported(self):
         ann, _, _ = self.pair()

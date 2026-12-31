@@ -10,6 +10,7 @@ mod inbox;
 mod listen;
 mod mention;
 mod outbox;
+mod pause;
 mod rooms;
 mod turn;
 
@@ -43,6 +44,7 @@ talk code <server> <room id>...    make a join code from a login token on standa
 
 With several rooms, tell and say need -r; talk never guesses the room.";
 
+const STAYS_QUEUED: &str = "it stays queued and goes out by itself, do not send it again";
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
 #[tokio::main]
@@ -195,15 +197,20 @@ async fn submit(home: &Home, item: &Item) -> Result<String> {
             Outcome::Refused(reason) => bail!("not sent, it was refused: {reason}"),
             Outcome::Waiting => tokio::time::sleep(Duration::from_millis(100)).await,
         }
+        if let Some(why) = room_status(home, item).and_then(|room| room.paused) {
+            bail!("not sent yet, {STAYS_QUEUED}: {why}");
+        }
     }
-    let reason = home
-        .status()
-        .and_then(|status| {
-            let room = status.rooms.into_iter().find(|room| room.id == item.room());
-            room.and_then(|room| room.problem).or(status.problem)
-        })
+    let reason = room_status(home, item)
+        .and_then(|room| room.problem)
+        .or_else(|| home.status()?.problem)
         .unwrap_or_else(|| "the server has not answered".into());
-    bail!("not sent yet, it stays queued and goes out by itself; do not send it again. {reason}")
+    bail!("not sent yet, {STAYS_QUEUED}: {reason}")
+}
+
+fn room_status(home: &Home, item: &Item) -> Option<RoomView> {
+    let mut rooms = home.status()?.rooms.into_iter();
+    rooms.find(|room| room.id == item.room())
 }
 
 async fn live_status(home: &Home) -> Result<Status> {
@@ -219,8 +226,8 @@ async fn show_status() -> Result<()> {
     for room in &status.rooms {
         let members: Vec<String> = room.members.iter().map(Member::describe).collect();
         println!("room {} ({}): {}", room.label, room.id, members.join(", "));
-        if let Some(problem) = &room.problem {
-            println!("  problem: {problem}");
+        if let Some(why) = room.paused.as_ref().or(room.problem.as_ref()) {
+            println!("  {why}");
         }
     }
     for room in &status.invitations {

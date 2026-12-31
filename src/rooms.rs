@@ -9,6 +9,8 @@ pub struct RoomView {
     pub label: String,
     pub members: Vec<Member>,
     pub problem: Option<String>,
+    #[serde(default)]
+    pub paused: Option<String>,
 }
 
 pub fn labels(rooms: &[(String, Vec<String>)]) -> Vec<String> {
@@ -84,6 +86,7 @@ mod tests {
             label: label.into(),
             members: vec![],
             problem: None,
+            paused: None,
         }
     }
 
