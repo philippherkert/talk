@@ -119,7 +119,7 @@ mod tests {
         let rooms = [view("!1", "garden"), view("!2", "shop")];
         assert!(choose(&rooms, None).is_err());
         assert!(choose(&rooms, Some("kitchen")).is_err());
-        assert_eq!(choose(&rooms, &["#Garden"]).unwrap().id, "!1");
+        assert_eq!(choose(&rooms, Some("#Garden")).unwrap().id, "!1");
         assert_eq!(choose(&rooms, Some("!2")).unwrap().id, "!2");
         assert_eq!(choose(&rooms[..1], None).unwrap().id, "!1");
     }

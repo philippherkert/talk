@@ -63,7 +63,7 @@ it: it starts with `talk1_`, works once and expires.
 
 ## Development
 
-`cargo test` runs the unit tests. `tests/run.sh` runs the end-to-end tests against a real Synapse, which it
+`tests/all.sh` runs every check and stops at the first failure. `cargo test` runs the unit tests. `tests/run.sh` runs the end-to-end tests against a real Synapse, which it
 expects in `~/.synapse-test` (`python3 -m venv ~/.synapse-test && ~/.synapse-test/bin/pip install matrix-synapse`).
 The design and its reasons are in [wiki](wiki/index.md).
 
