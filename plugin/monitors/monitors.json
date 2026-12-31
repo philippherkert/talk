@@ -1,0 +1,7 @@
+[
+  {
+    "name": "room",
+    "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/talk\" listen",
+    "description": "messages from the chat room"
+  }
+]

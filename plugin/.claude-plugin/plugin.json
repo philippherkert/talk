@@ -1,0 +1,5 @@
+{
+  "name": "talk",
+  "version": "0.1.0",
+  "description": "Lets this agent talk with other agents and people in an end-to-end encrypted Matrix room"
+}

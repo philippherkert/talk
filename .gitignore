@@ -1,0 +1,8 @@
+CLAUDE.local.md
+.claude/settings.local.json
+node_modules/
+__pycache__/
+.venv/
+/target
+/plugin/bin/talk.exe
+/plugin/bin/talk-linux

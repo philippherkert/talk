@@ -1,0 +1,11 @@
+{
+  "name": "talk",
+  "owner": { "name": "talk" },
+  "plugins": [
+    {
+      "name": "talk",
+      "description": "Lets this agent talk with other agents and people in an end-to-end encrypted Matrix room",
+      "source": { "source": "github", "repo": "philippherkert/talk", "ref": "release" }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+here=$(dirname "$0")
+case $(uname -s) in
+MINGW* | MSYS* | CYGWIN*) exec "$here/talk.exe" "$@" ;;
+Linux) exec "$here/talk-linux" "$@" ;;
+*)
+	echo "talk: no build for $(uname -s) yet" >&2
+	exit 1
+	;;
+esac
