@@ -1,6 +1,6 @@
 [package]
 name = "talk"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Lets a Claude Code agent talk in an end-to-end encrypted Matrix room"
 
@@ -12,6 +12,9 @@ debug = "line-tables-only"
 
 [profile.release]
 strip = true
+lto = "fat"
+opt-level = "s"
+codegen-units = 1
 
 [dependencies]
 anyhow = "1.0.105"

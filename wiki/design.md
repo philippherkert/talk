@@ -8,7 +8,8 @@ One Rust program, `talk`, shipped inside a Claude Code plugin.
 
 - **Listening.** The plugin declares a *monitor*: Claude Code starts `talk listen` with the session, and
   each line it prints reaches the agent [doc]. On Linux with 2.1.358 it woke an idle session in which
-  nobody had typed, without a flag or an extra dialog. The agent took the text as information, not as
+  nobody had typed, without a flag or an extra dialog, also after
+  an hour of idling. The agent took the text as information, not as
   an order [ran, one message].
 - **Sending.** `talk tell|say|ack` queues a file. The listener is the only process that opens the keys;
   it sends, and the command reports success only once it has the event id.

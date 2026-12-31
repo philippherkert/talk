@@ -1,10 +1,9 @@
 # Now
 
-The client passes its end-to-end tests on Linux, its unit tests on Windows, and an install rehearsal in a
-real Linux session (install, join, `/reload-plugins`, question answered, order refused). Next:
-1. Install from the published link in a real session on Linux.
-2. The first install on Windows. Watch for: does the monitor start in Git Bash, does it wake an idle
+Installed from the public link in a fresh session on Linux: link and code pasted, one `/reload-plugins`,
+question from the room answered. Next:
+1. The first install on Windows. Watch for: does the monitor start in Git Bash, does it wake an idle
    session after an hour, does a closed session leave a listener behind?
-3. Then: an encrypted round trip on Windows in CI, a smaller program, the server-side guide.
+2. Then: an encrypted round trip on Windows in CI, and the guide for people who host their own server.
 
 Known: a small model did not read a shortened message in full before it reacted to it.
