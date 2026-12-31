@@ -1,11 +1,11 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
     Client, Room, RoomState,
     authentication::matrix::MatrixSession,
     config::{RequestConfig, SyncSettings},
     ruma::OwnedRoomId,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::time::Duration;
 
 use crate::{code::JoinCode, home::Home, inbox::Inbox};
@@ -17,14 +17,15 @@ const KEYS: &str = "keys";
 #[derive(Serialize, Deserialize)]
 struct Login {
     server: String,
-    room: OwnedRoomId,
+    #[serde(alias = "room", deserialize_with = "one_or_many")]
+    rooms: Vec<OwnedRoomId>,
     session: MatrixSession,
     fingerprint: String,
 }
 
 pub struct Account {
     pub client: Client,
-    pub room: Room,
+    pub rooms: Vec<OwnedRoomId>,
     pub user: String,
 }
 
@@ -35,7 +36,7 @@ pub fn has_joined(home: &Home) -> bool {
 pub async fn join(home: &Home, code: &JoinCode) -> Result<Account> {
     ensure!(
         !has_joined(home),
-        "this computer already has a login; run `talk leave` first if you want to replace it"
+        "this project already has a login; `talk enter <room>` adds a room, `talk leave` removes the login"
     );
     forget_keys(home)?;
     let client = connect(home, &code.server).await?;
@@ -48,7 +49,11 @@ pub async fn join(home: &Home, code: &JoinCode) -> Result<Account> {
         .context("the server did not accept the code: it was used already or has expired; ask for a new one")?;
     let login = Login {
         server: code.server.clone(),
-        room: code.room.parse()?,
+        rooms: code
+            .rooms
+            .iter()
+            .map(|room| Ok(room.parse()?))
+            .collect::<Result<_>>()?,
         session: client
             .matrix_auth()
             .session()
@@ -56,7 +61,7 @@ pub async fn join(home: &Home, code: &JoinCode) -> Result<Account> {
         fingerprint: fingerprint(&client).await?,
     };
     home.save(LOGIN, &login)?;
-    enter(home, client, login.room).await
+    enter(home, client, login.rooms).await
 }
 
 pub async fn resume(home: &Home) -> Result<Account> {
@@ -73,7 +78,7 @@ pub async fn resume(home: &Home) -> Result<Account> {
         fingerprint(&client).await? == login.fingerprint,
         "the encryption keys do not belong to this login; run `talk leave` and join with a new code"
     );
-    enter(home, client, login.room).await
+    enter(home, client, login.rooms).await
 }
 
 pub async fn leave(home: &Home) -> Result<()> {
@@ -106,17 +111,23 @@ pub fn save_inbox(home: &Home, inbox: &Inbox) -> Result<()> {
     home.save(INBOX, inbox)
 }
 
-async fn enter(home: &Home, client: Client, room_id: OwnedRoomId) -> Result<Account> {
+async fn enter(home: &Home, client: Client, rooms: Vec<OwnedRoomId>) -> Result<Account> {
     if home.load::<Inbox>(INBOX)?.is_none() {
         client
             .encryption()
             .bootstrap_cross_signing_if_needed(None)
             .await
             .context("the server did not accept this device's signature")?;
-        client.join_room_by_id(&room_id).await.context(
-            "the server did not let this account into the room; ask whoever gave you the code",
-        )?;
+        for room in &rooms {
+            client
+                .join_room_by_id(room)
+                .await
+                .with_context(|| refused(room))?;
+        }
         let start = client.sync_once(SyncSettings::new()).await?;
+        for room in &rooms {
+            usable(&client, room).await?;
+        }
         save_inbox(
             home,
             &Inbox {
@@ -125,18 +136,57 @@ async fn enter(home: &Home, client: Client, room_id: OwnedRoomId) -> Result<Acco
             },
         )?;
     }
-    let room = client
-        .get_room(&room_id)
-        .context("the room of this login is unknown")?;
-    if room.state() != RoomState::Joined {
-        bail!("this account is no longer in the room");
+    let user = client.user_id().context("no user id")?.to_string();
+    Ok(Account {
+        client,
+        rooms,
+        user,
+    })
+}
+
+pub async fn add_room(home: &Home, client: &Client, room: &OwnedRoomId) -> Result<()> {
+    client
+        .join_room_by_id(room)
+        .await
+        .with_context(|| refused(room))?;
+    let mut login: Login = home.load(LOGIN)?.context("not joined yet")?;
+    if !login.rooms.contains(room) {
+        login.rooms.push(room.clone());
+        home.save(LOGIN, &login)?;
     }
+    Ok(())
+}
+
+pub async fn usable(client: &Client, id: &OwnedRoomId) -> Result<Room> {
+    let room = client
+        .get_room(id)
+        .context("the server does not show this room")?;
+    ensure!(
+        room.state() == RoomState::Joined,
+        "this account is no longer in the room"
+    );
     ensure!(
         room.latest_encryption_state().await?.is_encrypted(),
         "the room is not encrypted; talk does not send readable text to a server"
     );
-    let user = client.user_id().context("no user id")?.to_string();
-    Ok(Account { client, room, user })
+    Ok(room)
+}
+
+fn refused(room: &OwnedRoomId) -> String {
+    format!("the server did not let this account into {room}; ask whoever runs the room")
+}
+
+fn one_or_many<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<OwnedRoomId>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Rooms {
+        One(OwnedRoomId),
+        Many(Vec<OwnedRoomId>),
+    }
+    Ok(match Rooms::deserialize(input)? {
+        Rooms::One(room) => vec![room],
+        Rooms::Many(rooms) => rooms,
+    })
 }
 
 async fn connect(home: &Home, server: &str) -> Result<Client> {

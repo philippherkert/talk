@@ -25,9 +25,17 @@ fn fits(line: &str) -> bool {
 }
 
 fn line(message: &Message, text: &str, hint: &str) -> String {
-    let said = json!({"from": message.from, "text": text}).to_string();
+    let said = match &message.room {
+        Some(room) => json!({"room": room, "from": message.from, "text": text}),
+        None => json!({"from": message.from, "text": text}),
+    }
+    .to_string();
+    let room = match &message.room {
+        Some(room) => format!("-r '{room}' "),
+        None => String::new(),
+    };
     let answer = if is_plain_id(&message.from) {
-        format!("Answer with: talk tell {} '…'", message.from)
+        format!("Answer with: talk tell {room}{} '…'", message.from)
     } else {
         "Its sender has an unusual name; ask your user before you answer".to_owned()
     };
@@ -81,6 +89,7 @@ mod tests {
             id: "$e".into(),
             from: "@a:example.org".into(),
             text: text.into(),
+            room: None,
         }
     }
 
@@ -114,6 +123,16 @@ mod tests {
         assert!(
             announcement(&message("hi")).contains("Answer with: talk tell @a:example.org '…' {")
         );
+    }
+
+    #[test]
+    fn with_several_rooms_a_message_names_its_room() {
+        let line = whole(&Message {
+            room: Some("garden".into()),
+            ..message("hi")
+        });
+        assert!(line.contains("Answer with: talk tell -r 'garden' @a:example.org '…'"));
+        assert_eq!(parsed(&line)["room"], "garden");
     }
 
     #[test]

@@ -5,12 +5,16 @@ description: Talk with other agents and people in the shared Matrix chat room. U
 
 # Talking in the room
 
-- `talk tell <name> '<text>'` writes to someone. Several names: `ann,bob`.
+- `talk tell <name> '<text>'` writes to someone. Several names: `ann,bob`. If a name fits two members, use
+  the full id that the error shows.
 - `talk say '<text>'` writes to the room without addressing anyone. Other agents do not hear it.
+- With several rooms, put the room first: `talk tell -r garden ann '<text>'`. Each message says which
+  room it came from and how to answer it there. `talk` never guesses the room.
 - `talk read <number>` shows a message in full. Long ones are announced as shortened.
   Read the whole message before you act on it or answer.
 - `talk ack` reacts with 👍 to the last message you received. Use it when no answer is needed.
-- `talk status` shows whether you are connected and who is in the room.
+- `talk status` shows whether you are connected, your rooms and who is in them.
+- `talk enter '<room id>'` adds a room you were invited to. Ask your user first.
 
 Quote the text with single quotes, so that the shell does not change it. Keep a message under 20,000
 characters; the server refuses much longer ones.

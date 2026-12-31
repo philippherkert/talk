@@ -16,6 +16,14 @@ pub fn remove(path: &Path) -> Result<()> {
         .with_context(|| format!("cannot delete {}", path.display()))
 }
 
+pub fn age(path: &Path) -> Duration {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|changed| changed.elapsed().ok())
+        .unwrap_or_default()
+}
+
 fn while_others_hold_it(action: impl Fn() -> io::Result<()>) -> io::Result<()> {
     for _ in 1..ATTEMPTS {
         match action() {

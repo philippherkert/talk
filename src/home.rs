@@ -1,22 +1,21 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{archive::Archive, files::write_whole, outbox::Outbox};
+use crate::{archive::Archive, files::write_whole, outbox::Outbox, rooms::RoomView};
 
 const HEARTBEAT_LIMIT: Duration = Duration::from_secs(60);
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Status {
     pub at: u64,
     pub user: String,
-    pub room: String,
-    pub members: Vec<String>,
-    pub last_delivered: Option<String>,
+    pub rooms: Vec<RoomView>,
+    pub invitations: Vec<String>,
     pub undecryptable: usize,
     pub problem: Option<String>,
 }
@@ -32,15 +31,13 @@ pub struct Home {
 }
 
 impl Home {
-    pub fn locate() -> Result<Self> {
-        let root = match env::var_os("TALK_HOME") {
-            Some(path) => PathBuf::from(path),
-            None => dirs::data_local_dir()
-                .context("cannot find this user's data folder; set TALK_HOME")?
-                .join("talk"),
-        };
+    pub fn open(root: PathBuf) -> Result<Self> {
         create_private_dir(&root)?;
         Ok(Self { root })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -55,8 +52,8 @@ impl Home {
         Archive::open(self.path("messages"))
     }
 
-    pub fn status(&self) -> Result<Option<Status>> {
-        self.load("status.json")
+    pub fn status(&self) -> Option<Status> {
+        self.load("status.json").ok().flatten()
     }
 
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {

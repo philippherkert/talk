@@ -4,34 +4,43 @@ mod code;
 mod files;
 mod frame;
 mod home;
+mod homes;
 mod inbox;
 mod listen;
 mod mention;
 mod outbox;
+mod rooms;
 mod turn;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::{Read, Write},
+    path::Path,
     process::ExitCode,
     time::{Duration, Instant},
 };
 
 use code::JoinCode;
 use home::{Home, Status};
+use homes::Homes;
+use mention::Member;
 use outbox::{Item, Outcome};
+use rooms::RoomView;
 use turn::Turn;
 
 const USAGE: &str = "\
-talk join <code>          join the room a one-time code is for
-talk tell <who> <text>    write to someone; <who> is a name or a comma list
-talk say <text>           write to the room, addressed to nobody
-talk read <number>        show a message to you in full
-talk ack [emoji]          react to the last message delivered to you
-talk status               show whether the connection works and who is in the room
-talk leave                log out and delete the keys on this computer
-talk listen               print messages for you as they arrive; the plugin runs this
-talk code <server> <room> make a join code from a login token on standard input";
+talk join <code>                   join with a one-time code, for the project in this folder
+talk tell [-r <room>] <who> <text> write to someone; <who> is a name or a comma list
+talk say [-r <room>] <text>        write to a room, addressed to nobody
+talk read <number>                 show a message to you in full
+talk ack [emoji]                   react to the last message delivered to you
+talk status                        show the connection, the rooms and who is in them
+talk enter <room id>               add a room this account was invited to
+talk leave                         log out and delete this project's keys on this computer
+talk listen                        print messages for you as they arrive; the plugin runs this
+talk code <server> <room id>...    make a join code from a login token on standard input
+
+With several rooms, tell and say need -r; talk never guesses the room.";
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
@@ -55,15 +64,24 @@ async fn main() -> ExitCode {
 async fn run(words: &[&str]) -> Result<()> {
     match words {
         ["join", code @ ..] if !code.is_empty() => join(&code.concat()).await,
-        ["listen"] => listen::run(&Home::locate()?).await,
-        ["tell", who, text @ ..] if !text.is_empty() => tell(who, &text.join(" ")).await,
-        ["say", text @ ..] if !text.is_empty() => say(&text.join(" ")).await,
+        ["listen"] => listen::run(&Homes::open()?, &std::env::current_dir()?).await,
+        ["listen", "--project", folder] => listen::run(&Homes::open()?, Path::new(folder)).await,
+        ["tell", "-r", room, who, text @ ..] if !text.is_empty() => {
+            tell(Some(room), who, &text.join(" ")).await
+        }
+        ["say", "-r", room, text @ ..] if !text.is_empty() => {
+            say(Some(room), &text.join(" ")).await
+        }
+        ["tell" | "say", "-r", ..] => bail!("give the room and the text\n{USAGE}"),
+        ["tell", who, text @ ..] if !text.is_empty() => tell(None, who, &text.join(" ")).await,
+        ["say", text @ ..] if !text.is_empty() => say(None, &text.join(" ")).await,
+        ["enter", room] => enter(room).await,
         ["read", number] => read(number),
         ["ack"] => ack("👍").await,
         ["ack", emoji] => ack(emoji).await,
         ["status"] => show_status(),
         ["leave"] => leave().await,
-        ["code", server, room] => make_code(server, room),
+        ["code", server, rooms @ ..] if !rooms.is_empty() => make_code(server, rooms),
         ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())
@@ -74,98 +92,132 @@ async fn run(words: &[&str]) -> Result<()> {
 
 async fn join(code: &str) -> Result<()> {
     let code = JoinCode::decode(code)?;
-    let home = Home::locate()?;
+    let folder = std::env::current_dir()?;
+    let home = Homes::open()?.for_joining(&folder)?;
     let _turn = Turn::take_over(&home, Duration::from_secs(5)).await?;
     let account = account::join(&home, &code).await?;
-    println!("joined {} as {}", account.room.room_id(), account.user);
+    let rooms: Vec<&str> = account.rooms.iter().map(|room| room.as_str()).collect();
+    println!("joined {} as {}", rooms.join(", "), account.user);
+    println!("this login belongs to {}", folder.display());
     Ok(())
 }
 
 async fn leave() -> Result<()> {
-    let home = Home::locate()?;
+    let home = Homes::open()?.current()?;
     let _turn = Turn::take_over(&home, Duration::from_secs(5)).await?;
     account::leave(&home).await?;
-    println!("logged out; the keys on this computer are deleted");
+    println!("logged out; the keys of this login are deleted");
     Ok(())
 }
 
-async fn say(text: &str) -> Result<()> {
-    write(text, &[]).await?;
+async fn enter(room: &str) -> Result<()> {
+    let home = Homes::open()?.current()?;
+    live_status(&home)?;
+    let entered = submit(
+        &home,
+        &Item::Enter {
+            room: room.to_owned(),
+        },
+    )
+    .await?;
+    println!("entered {entered}");
+    Ok(())
+}
+
+async fn say(room: Option<&str>, text: &str) -> Result<()> {
+    let home = Homes::open()?.current()?;
+    let status = live_status(&home)?;
+    write(&home, rooms::choose(&status.rooms, room)?, text, &[]).await?;
     println!("addressed to nobody, so no agent is told about it; use `talk tell` to reach one");
     Ok(())
 }
 
-async fn tell(who: &str, text: &str) -> Result<()> {
-    let members = live_status(&Home::locate()?)?.members;
+async fn tell(room: Option<&str>, who: &str, text: &str) -> Result<()> {
+    let home = Homes::open()?.current()?;
+    let status = live_status(&home)?;
+    let room = rooms::choose(&status.rooms, room)?;
     let ids = who
         .split(',')
-        .map(|name| mention::resolve(name.trim(), &members))
+        .map(|name| mention::resolve(name.trim(), &room.members))
         .collect::<Result<Vec<_>>>()?;
-    write(text, &ids).await
+    write(&home, room, text, &ids).await
 }
 
-async fn write(text: &str, to: &[String]) -> Result<()> {
+async fn write(home: &Home, room: &RoomView, text: &str, to: &[String]) -> Result<()> {
     ensure!(!text.trim().is_empty(), "not sent: the message is empty");
     let rendered = mention::render(text, to);
-    submit(&Item::Message {
+    let item = Item::Message {
+        room: room.id.clone(),
         body: rendered.body,
         html: rendered.html,
         mentions: rendered.mentions,
-    })
-    .await
+    };
+    println!("sent {}", submit(home, &item).await?);
+    Ok(())
 }
 
 fn read(number: &str) -> Result<()> {
     let number = number.parse().context("give the number of a message")?;
-    let message = Home::locate()?.archive()?.read(number)?;
+    let message = Homes::open()?.current()?.archive()?.read(number)?;
     println!("{}", frame::whole(&message));
     Ok(())
 }
 
 async fn ack(emoji: &str) -> Result<()> {
-    let event = live_status(&Home::locate()?)?
-        .last_delivered
+    let home = Homes::open()?.current()?;
+    live_status(&home)?;
+    let last = account::load_inbox(&home)?
+        .last
         .context("no message has been delivered to you yet")?;
-    submit(&Item::Reaction {
-        event,
+    let item = Item::Reaction {
+        room: last.room,
+        event: last.event,
         key: emoji.to_owned(),
-    })
-    .await
+    };
+    println!("sent {}", submit(&home, &item).await?);
+    Ok(())
 }
 
-async fn submit(item: &Item) -> Result<()> {
-    let home = Home::locate()?;
-    live_status(&home)?;
+async fn submit(home: &Home, item: &Item) -> Result<String> {
     let outbox = home.outbox()?;
     let id = outbox.put(item)?;
     let started = Instant::now();
     while started.elapsed() < ANSWER_LIMIT {
         match outbox.outcome(&id) {
-            Outcome::Sent(event) => {
-                println!("sent {event}");
-                return Ok(());
-            }
-            Outcome::Refused(reason) => bail!("not sent, the server refused it: {reason}"),
+            Outcome::Sent(receipt) => return Ok(receipt),
+            Outcome::Refused(reason) => bail!("not sent, it was refused: {reason}"),
             Outcome::Waiting => tokio::time::sleep(Duration::from_millis(100)).await,
         }
     }
     let reason = home
-        .status()?
-        .and_then(|status| status.problem)
+        .status()
+        .and_then(|status| {
+            let room = status.rooms.into_iter().find(|room| room.id == item.room());
+            room.and_then(|room| room.problem).or(status.problem)
+        })
         .unwrap_or_else(|| "the server has not answered".into());
     bail!("not sent yet, it stays queued and goes out by itself; do not send it again. {reason}")
 }
 
 fn live_status(home: &Home) -> Result<Status> {
-    home.status()?.filter(Status::is_fresh).context(
+    home.status().filter(Status::is_fresh).context(
         "not connected: `talk listen` is not running. The plugin starts it with a Claude Code session",
     )
 }
 
 fn show_status() -> Result<()> {
-    let status = live_status(&Home::locate()?)?;
-    println!("connected as {} in {}", status.user, status.room);
-    println!("members: {}", status.members.join(", "));
+    let status = live_status(&Homes::open()?.current()?)?;
+    println!("connected as {}", status.user);
+    for room in &status.rooms {
+        let members: Vec<String> = room.members.iter().map(Member::describe).collect();
+        println!("room {} ({}): {}", room.label, room.id, members.join(", "));
+        if let Some(problem) = &room.problem {
+            println!("  problem: {problem}");
+        }
+    }
+    for room in &status.invitations {
+        println!("invited to {room}; with your user's agreement: talk enter '{room}'");
+    }
     if status.undecryptable > 0 {
         println!(
             "{} message(s) cannot be decrypted yet",
@@ -178,12 +230,12 @@ fn show_status() -> Result<()> {
     Ok(())
 }
 
-fn make_code(server: &str, room: &str) -> Result<()> {
+fn make_code(server: &str, rooms: &[&str]) -> Result<()> {
     let mut token = String::new();
     std::io::stdin().read_to_string(&mut token)?;
     let code = JoinCode {
         server: server.to_owned(),
-        room: room.to_owned(),
+        rooms: rooms.iter().map(|room| room.to_string()).collect(),
         token: token.trim().to_owned(),
     };
     println!("{}", code.encode()?);

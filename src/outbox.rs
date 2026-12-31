@@ -2,11 +2,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::files::{remove, write_whole};
+use crate::files::{age, remove, write_whole};
 
 const RECEIPT_LIFETIME: Duration = Duration::from_secs(600);
 
@@ -14,14 +14,27 @@ const RECEIPT_LIFETIME: Duration = Duration::from_secs(600);
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Item {
     Message {
+        room: String,
         body: String,
         html: String,
         mentions: Vec<String>,
     },
     Reaction {
+        room: String,
         event: String,
         key: String,
     },
+    Enter {
+        room: String,
+    },
+}
+
+impl Item {
+    pub fn room(&self) -> &str {
+        match self {
+            Self::Message { room, .. } | Self::Reaction { room, .. } | Self::Enter { room } => room,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,14 +118,6 @@ impl Outbox {
     }
 }
 
-fn age(path: &Path) -> Duration {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|changed| changed.elapsed().ok())
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +130,7 @@ mod tests {
 
     fn message(body: &str) -> Item {
         Item::Message {
+            room: "!r".into(),
             body: body.into(),
             html: body.into(),
             mentions: vec![],

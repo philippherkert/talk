@@ -1,21 +1,27 @@
 use anyhow::{Context, Result, bail};
 use matrix_sdk::{
-    RoomMemberships,
+    Room, RoomMemberships, RoomState,
     config::SyncSettings,
     deserialized_responses::{TimelineEvent, TimelineEventKind},
     room::MessagesOptions,
-    ruma::{TransactionId, events::room::encrypted::OriginalSyncRoomEncryptedEvent, serde::Raw},
+    ruma::{
+        OwnedRoomId, RoomId, TransactionId,
+        events::room::encrypted::OriginalSyncRoomEncryptedEvent, serde::Raw,
+    },
 };
 use serde_json::{Value, json};
-use std::{io::Write, sync::Mutex, time::Duration};
+use std::{collections::HashMap, io::Write, path::Path, sync::Mutex, time::Duration};
 
 use crate::{
     account::{self, Account},
     archive::Archive,
     frame::announcement,
     home::{Home, Status, unix_now},
+    homes::Homes,
     inbox::{Inbox, Message, addressed_message},
+    mention::Member,
     outbox::{Item, Outbox},
+    rooms::{RoomView, labels},
     turn::Turn,
 };
 
@@ -24,10 +30,10 @@ const PAUSE_AFTER_ERROR: Duration = Duration::from_secs(5);
 const LONG_POLL: Duration = Duration::from_secs(25);
 const KEY_PATIENCE: u64 = 24 * 60 * 60;
 
-pub async fn run(home: &Home) -> Result<()> {
-    while !account::has_joined(home) {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
+type News = Vec<(OwnedRoomId, TimelineEvent)>;
+
+pub async fn run(homes: &Homes, project: &Path) -> Result<()> {
+    let home = &wait_for_login(homes, project).await?;
     let turn = Turn::take_over(home, Duration::from_secs(90)).await?;
     let account = resume_patiently(home, &turn).await?;
     let listener = Listener {
@@ -35,13 +41,28 @@ pub async fn run(home: &Home) -> Result<()> {
         outbox: home.outbox()?,
         archive: home.archive()?,
         problem: Mutex::new(None),
+        rooms: Mutex::new(account.rooms.clone()),
+        views: Mutex::new(vec![]),
+        stuck: Mutex::new(HashMap::new()),
         account,
     };
+    listener.look_around().await;
     tokio::select! {
         result = listener.receive() => result,
         result = listener.send() => result,
         result = listener.report() => result,
         () = until_over(&turn) => bail!("a newer session took over"),
+    }
+}
+
+async fn wait_for_login(homes: &Homes, project: &Path) -> Result<Home> {
+    loop {
+        if let Some(home) = homes.for_listening(project)?
+            && account::has_joined(&home)
+        {
+            return Ok(home);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -73,6 +94,9 @@ struct Listener<'a> {
     outbox: Outbox,
     archive: Archive,
     problem: Mutex<Option<String>>,
+    rooms: Mutex<Vec<OwnedRoomId>>,
+    views: Mutex<Vec<RoomView>>,
+    stuck: Mutex<HashMap<String, String>>,
     account: Account,
 }
 
@@ -82,11 +106,12 @@ impl Listener<'_> {
         let mut may_have_missed = true;
         loop {
             match self.fetch(&inbox.cursor, may_have_missed).await {
-                Ok((events, cursor)) => {
+                Ok((news, cursor)) => {
                     self.set_problem(None);
+                    self.look_around().await;
                     self.retry_undecryptable(&mut inbox).await?;
-                    for event in events {
-                        self.take(&mut inbox, event)?;
+                    for (room, event) in news {
+                        self.take(&mut inbox, &room, event)?;
                     }
                     inbox.cursor = cursor;
                     account::save_inbox(self.home, &inbox)?;
@@ -108,7 +133,7 @@ impl Listener<'_> {
         &self,
         cursor: &str,
         may_have_missed: bool,
-    ) -> matrix_sdk::Result<(Vec<TimelineEvent>, String)> {
+    ) -> matrix_sdk::Result<(News, String)> {
         let patience = if may_have_missed {
             Duration::ZERO
         } else {
@@ -116,58 +141,48 @@ impl Listener<'_> {
         };
         let settings = SyncSettings::new().timeout(patience);
         let response = self.account.client.sync_once(settings).await?;
-        let room_changed = response
-            .rooms
-            .joined
-            .contains_key(self.account.room.room_id());
-        let events = if may_have_missed || room_changed {
-            self.between(cursor, &response.next_batch).await?
-        } else {
-            vec![]
-        };
-        Ok((events, response.next_batch))
-    }
-
-    async fn between(&self, from: &str, to: &str) -> matrix_sdk::Result<Vec<TimelineEvent>> {
-        let mut events = vec![];
-        let mut next = Some(from.to_owned());
-        while let Some(from) = next {
-            let mut options = MessagesOptions::forward().from(from.as_str());
-            options.to = Some(to.to_owned());
-            options.limit = 100u32.into();
-            let page = self.account.room.messages(options).await?;
-            next = page.end.filter(|_| !page.chunk.is_empty());
-            events.extend(page.chunk);
+        let mut news = vec![];
+        for id in self.rooms() {
+            let changed = response.rooms.joined.contains_key(&id);
+            let Some(room) = self.account.client.get_room(&id) else {
+                continue;
+            };
+            if room.state() == RoomState::Joined && (may_have_missed || changed) {
+                let events = between(&room, cursor, &response.next_batch).await?;
+                news.extend(events.into_iter().map(|event| (id.clone(), event)));
+            }
         }
-        Ok(events)
+        Ok((news, response.next_batch))
     }
 
-    fn take(&self, inbox: &mut Inbox, event: TimelineEvent) -> Result<()> {
+    fn take(&self, inbox: &mut Inbox, room: &RoomId, event: TimelineEvent) -> Result<()> {
         match &event.kind {
             TimelineEventKind::Decrypted(plain) => {
-                self.offer(inbox, &plain.event.deserialize_as_unchecked()?)
+                self.offer(inbox, room, &plain.event.deserialize_as_unchecked()?)
             }
             TimelineEventKind::UnableToDecrypt { event, .. } => {
-                inbox.hold(event.deserialize_as_unchecked()?, unix_now());
+                inbox.hold(room.as_str(), event.deserialize_as_unchecked()?, unix_now());
                 Ok(())
             }
             TimelineEventKind::PlainText { .. } => Ok(()),
         }
     }
 
-    fn offer(&self, inbox: &mut Inbox, event: &Value) -> Result<()> {
-        let Some(message) = addressed_message(event, &self.account.user, inbox.last_number + 1)
+    fn offer(&self, inbox: &mut Inbox, room: &RoomId, event: &Value) -> Result<()> {
+        let Some(mut message) = addressed_message(event, &self.account.user, inbox.last_number + 1)
         else {
             return Ok(());
         };
         if !inbox.is_new(&message.id) {
             return Ok(());
         }
+        message.room = self.label_if_several(room);
         self.archive.put(&message)?;
         print_message(&message)?;
-        inbox.remember(&message);
+        inbox.remember(&message, room.as_str());
         account::save_inbox(self.home, inbox)?;
         self.outbox.put(&Item::Reaction {
+            room: room.to_string(),
             event: message.id,
             key: "👀".into(),
         })?;
@@ -177,9 +192,18 @@ impl Listener<'_> {
     async fn retry_undecryptable(&self, inbox: &mut Inbox) -> Result<()> {
         for held in std::mem::take(&mut inbox.undecryptable) {
             let raw: Raw<OriginalSyncRoomEncryptedEvent> = Raw::new(&held.event)?.cast_unchecked();
-            match self.account.room.decrypt_event(&raw, None).await {
-                Ok(event) if matches!(event.kind, TimelineEventKind::Decrypted(_)) => {
-                    self.take(inbox, event)?;
+            let known = self.rooms();
+            let room = known.iter().find(|room| *room == held.room.as_str());
+            let Some(room) = room.or(known.first()) else {
+                continue;
+            };
+            let decrypted = match self.account.client.get_room(room) {
+                Some(room) => room.decrypt_event(&raw, None).await.ok(),
+                None => None,
+            };
+            match decrypted {
+                Some(event) if matches!(event.kind, TimelineEventKind::Decrypted(_)) => {
+                    self.take(inbox, room, event)?;
                 }
                 _ if unix_now().saturating_sub(held.since) < KEY_PATIENCE => {
                     inbox.undecryptable.push(held);
@@ -192,23 +216,49 @@ impl Listener<'_> {
 
     async fn send(&self) -> Result<()> {
         loop {
+            let mut stuck: HashMap<String, String> = HashMap::new();
             for id in self.outbox.waiting()? {
-                if let Err(error) = self.send_one(&id).await {
-                    self.set_problem(Some(format!("a message is still waiting: {error}")));
-                    tokio::time::sleep(PAUSE_AFTER_ERROR).await;
-                    break;
+                let item = match self.outbox.read(&id) {
+                    Ok(item) => item,
+                    Err(error) => {
+                        self.outbox.refused(&id, &format!("unreadable: {error}"))?;
+                        continue;
+                    }
+                };
+                if stuck.contains_key(item.room()) {
+                    continue;
+                }
+                if let Err(error) = self.send_one(&id, &item).await {
+                    let reason = format!("messages are still waiting: {error}");
+                    stuck.insert(item.room().to_owned(), reason);
+                    self.set_stuck(&stuck);
                 }
             }
-            tokio::time::sleep(TICK).await;
+            self.set_stuck(&stuck);
+            let pause = if stuck.is_empty() {
+                TICK
+            } else {
+                PAUSE_AFTER_ERROR
+            };
+            tokio::time::sleep(pause).await;
         }
     }
 
-    async fn send_one(&self, id: &str) -> Result<()> {
-        let (kind, content) = to_event(&self.outbox.read(id)?);
+    async fn send_one(&self, id: &str, item: &Item) -> Result<()> {
+        let room: OwnedRoomId = match item.room().parse() {
+            Ok(room) => room,
+            Err(error) => return self.outbox.refused(id, &format!("no such room: {error}")),
+        };
+        let Some((kind, content)) = to_event(item) else {
+            return self.enter(id, &room).await;
+        };
+        let usable = match account::usable(&self.account.client, &room).await {
+            Ok(usable) => usable,
+            Err(error) if error.is::<matrix_sdk::Error>() => return Err(error),
+            Err(error) => return self.outbox.refused(id, &error.to_string()),
+        };
         let transaction = <&TransactionId>::from(id);
-        let sent = self
-            .account
-            .room
+        let sent = usable
             .send_raw(kind, content)
             .with_transaction_id(transaction)
             .await;
@@ -221,27 +271,103 @@ impl Listener<'_> {
         }
     }
 
+    async fn enter(&self, id: &str, room: &OwnedRoomId) -> Result<()> {
+        if let Err(error) = account::add_room(self.home, &self.account.client, room).await {
+            return self.outbox.refused(id, &format!("{error:#}"));
+        }
+        if let Ok(mut rooms) = self.rooms.lock()
+            && !rooms.contains(room)
+        {
+            rooms.push(room.clone());
+        }
+        self.write_status().await?;
+        self.outbox.sent(id, room.as_str())
+    }
+
     async fn report(&self) -> Result<()> {
         loop {
-            let members = self
-                .account
-                .room
-                .members_no_sync(RoomMemberships::ACTIVE)
-                .await?;
-            let inbox = account::load_inbox(self.home)?;
-            let status = Status {
-                at: unix_now(),
-                user: self.account.user.clone(),
-                room: self.account.room.room_id().to_string(),
-                members: members.iter().map(|m| m.user_id().to_string()).collect(),
-                last_delivered: inbox.delivered.last().cloned(),
-                undecryptable: inbox.undecryptable.len(),
-                problem: self.problem.lock().ok().and_then(|p| p.clone()),
-            };
-            self.home.save("status.json", &status)?;
+            self.write_status().await?;
             self.outbox.tidy()?;
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
+    }
+
+    async fn write_status(&self) -> Result<()> {
+        self.look_around().await;
+        let invitations = self.account.client.invited_rooms();
+        let status = Status {
+            at: unix_now(),
+            user: self.account.user.clone(),
+            rooms: self.views(),
+            invitations: invitations
+                .iter()
+                .map(|room| room.room_id().to_string())
+                .collect(),
+            undecryptable: account::load_inbox(self.home)?.undecryptable.len(),
+            problem: self.problem.lock().ok().and_then(|p| p.clone()),
+        };
+        self.home.save("status.json", &status)
+    }
+
+    async fn look_around(&self) {
+        let ids = self.rooms();
+        let named: Vec<(String, Option<String>)> = ids
+            .iter()
+            .map(|id| {
+                let room = self.account.client.get_room(id);
+                (id.to_string(), room.and_then(|room| room.name()))
+            })
+            .collect();
+        let mut views = vec![];
+        for (id, label) in ids.iter().zip(labels(&named)) {
+            let room = account::usable(&self.account.client, id).await;
+            let members = match &room {
+                Ok(room) => members(room).await,
+                Err(_) => vec![],
+            };
+            views.push(RoomView {
+                id: id.to_string(),
+                label,
+                members,
+                problem: room
+                    .err()
+                    .map(|error| error.to_string())
+                    .or_else(|| self.why_stuck(id)),
+            });
+        }
+        if let Ok(mut current) = self.views.lock() {
+            *current = views;
+        }
+    }
+
+    fn set_stuck(&self, rooms: &HashMap<String, String>) {
+        if let Ok(mut stuck) = self.stuck.lock() {
+            stuck.clone_from(rooms);
+        }
+    }
+
+    fn why_stuck(&self, room: &RoomId) -> Option<String> {
+        self.stuck.lock().ok()?.get(room.as_str()).cloned()
+    }
+
+    fn label_if_several(&self, room: &RoomId) -> Option<String> {
+        let views = self.views();
+        let view = views.iter().find(|view| view.id == room.as_str())?;
+        (views.len() > 1).then(|| view.label.clone())
+    }
+
+    fn rooms(&self) -> Vec<OwnedRoomId> {
+        self.rooms
+            .lock()
+            .map(|rooms| rooms.clone())
+            .unwrap_or_default()
+    }
+
+    fn views(&self) -> Vec<RoomView> {
+        self.views
+            .lock()
+            .map(|views| views.clone())
+            .unwrap_or_default()
     }
 
     fn set_problem(&self, text: Option<String>) {
@@ -251,6 +377,32 @@ impl Listener<'_> {
     }
 }
 
+async fn members(room: &Room) -> Vec<Member> {
+    let found = room.members_no_sync(RoomMemberships::ACTIVE).await;
+    found
+        .unwrap_or_default()
+        .iter()
+        .map(|member| Member {
+            id: member.user_id().to_string(),
+            display_name: member.display_name().map(String::from),
+        })
+        .collect()
+}
+
+async fn between(room: &Room, from: &str, to: &str) -> matrix_sdk::Result<Vec<TimelineEvent>> {
+    let mut events = vec![];
+    let mut next = Some(from.to_owned());
+    while let Some(from) = next {
+        let mut options = MessagesOptions::forward().from(from.as_str());
+        options.to = Some(to.to_owned());
+        options.limit = 100u32.into();
+        let page = room.messages(options).await?;
+        next = page.end.filter(|_| !page.chunk.is_empty());
+        events.extend(page.chunk);
+    }
+    Ok(events)
+}
+
 fn print_message(message: &Message) -> Result<()> {
     let mut out = std::io::stdout().lock();
     writeln!(out, "{}", announcement(message))
@@ -258,13 +410,14 @@ fn print_message(message: &Message) -> Result<()> {
         .context("the session that was listening is gone")
 }
 
-fn to_event(item: &Item) -> (&'static str, Value) {
+fn to_event(item: &Item) -> Option<(&'static str, Value)> {
     match item {
         Item::Message {
             body,
             html,
             mentions,
-        } => (
+            ..
+        } => Some((
             "m.room.message",
             json!({
                 "msgtype": "m.text",
@@ -273,11 +426,12 @@ fn to_event(item: &Item) -> (&'static str, Value) {
                 "formatted_body": html,
                 "m.mentions": {"user_ids": mentions},
             }),
-        ),
-        Item::Reaction { event, key } => (
+        )),
+        Item::Reaction { event, key, .. } => Some((
             "m.reaction",
             json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": event, "key": key}}),
-        ),
+        )),
+        Item::Enter { .. } => None,
     }
 }
 

@@ -17,9 +17,20 @@ One Rust program, `talk`, shipped inside a Claude Code plugin.
 - **Nothing is lost.** The listener saves its reading position only after a message was printed, and
   always reads the room from that position. Repeating an old sync does not work: the library answers it
   with nothing, which lost a message in the first version [ran]. A crash can repeat a message, not lose it.
+- **One login per project folder**, not per computer account: several agents under one account would keep
+  taking over from each other. A command finds its login by the Claude Code session it runs in, then by the
+  folder it runs in or a parent of it. The session comes first because a shell's folder drifts [ran]; its
+  variable is undocumented, so the folder must work alone. A login from before projects goes to the first
+  project that listens.
+- **Several rooms, never guessed.** With more than one room, every message names its room, and sending
+  without one is refused. A room's name is used only if it is plain and unique among the agent's rooms;
+  otherwise its id is, so that a copied name cannot redirect an answer. Rooms are added by command only:
+  accepting every invitation would let a stranger talk to the agent. A paused room does not hold up others.
+- **Names.** A full id wins. Otherwise a name must fit exactly one member, by the first part of the id or the
+  name shown in chat programs. A name that fits two is refused with both listed: a message once would have
+  gone to an account nobody reads.
 - **One listener per device.** A lock guards the keys. A newer session takes over and the older listener
-  exits with a clear message, because a closed session can leave its listener running. The plugin is
-  installed for one project folder, not for every session on the machine.
+  exits with a clear message, because a closed session can leave its listener running.
 - **Outside text.** Each message is one escaped line, so it cannot imitate a second event. What `talk`
   itself says (who wrote, that it is information, how to answer) stands before the sender's text, never
   inside it: a hint inside the same data was rightly not trusted [ran]. Only messages that mention the

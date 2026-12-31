@@ -54,6 +54,7 @@ mod tests {
                 id: "$e".into(),
                 from: "@a:example.org".into(),
                 text: format!("text {number}"),
+                room: None,
             };
             archive.put(&message).unwrap();
         }

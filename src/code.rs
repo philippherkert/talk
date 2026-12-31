@@ -8,7 +8,7 @@ const PREFIX: &str = "talk1_";
 #[serde(deny_unknown_fields)]
 pub struct JoinCode {
     pub server: String,
-    pub room: String,
+    pub rooms: Vec<String>,
     pub token: String,
 }
 
@@ -41,8 +41,8 @@ impl JoinCode {
             "the server address in the code must start with https://"
         );
         ensure!(
-            self.room.starts_with('!'),
-            "the code must name a room by its id, which starts with !"
+            !self.rooms.is_empty() && self.rooms.iter().all(|room| room.starts_with('!')),
+            "the code must name each room by its id, which starts with !"
         );
         ensure!(!self.token.is_empty(), "the code holds no login token");
         Ok(())
@@ -62,7 +62,7 @@ mod tests {
     fn sample(server: &str) -> JoinCode {
         JoinCode {
             server: server.into(),
-            room: "!room:example.org".into(),
+            rooms: vec!["!room:example.org".into()],
             token: "syl_secret".into(),
         }
     }

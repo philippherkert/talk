@@ -23,13 +23,20 @@ class Agent:
         self.id = created["user_id"]
         self.admin_token = created["access_token"]
         self.home = pathlib.Path(folder) / self.name
+        self.environment = {"TALK_HOME": str(self.home)}
+        self.folder = None
         self.lines = queue.Queue()
         self.process = None
 
-    def run(self, *words, stdin=None):
+    def variables(self):
+        kept = {k: v for k, v in os.environ.items() if not k.startswith(("TALK_", "CLAUDE"))}
+        return {**kept, **self.environment}
+
+    def run(self, *words, stdin=None, cwd=None):
         return subprocess.run(
             [TALK, *words],
-            env={**os.environ, "TALK_HOME": str(self.home)},
+            env=self.variables(),
+            cwd=cwd or self.folder,
             input=stdin,
             capture_output=True,
             text=True,
@@ -41,14 +48,14 @@ class Agent:
         assert done.returncode == 0, f"{words[0]}: {done.stderr}"
         return done.stdout.strip()
 
-    def code(self, room):
+    def code(self, *rooms):
         token = self.server.login_token(self.name)
-        return self.ok("code", self.server.url, room, stdin=token)
+        return self.ok("code", self.server.url, *rooms, stdin=token)
 
     def listen(self):
         self.process = subprocess.Popen(
-            [TALK, "listen"],
-            env={**os.environ, "TALK_HOME": str(self.home)},
+            [TALK, "listen", *(self.folder and ["--project", self.folder] or [])],
+            env=self.variables(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -149,7 +156,7 @@ class TalkTest(unittest.TestCase):
         room = self.server.create_room(ann.admin_token, invite=[bob.id])
         code = bob.code(room)
         bob.ok("join", code)
-        bob.home = bob.home.with_name(bob.name + "-second")
+        bob.environment = {"TALK_HOME": str(bob.home) + "-second"}
         again = bob.run("join", code)
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("used already or has expired", again.stderr)
@@ -186,7 +193,7 @@ class TalkTest(unittest.TestCase):
         bob.kill()
         orphan = subprocess.Popen(
             [TALK, "listen"],
-            env={**os.environ, "TALK_HOME": str(bob.home)},
+            env=bob.variables(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
@@ -252,7 +259,7 @@ class TalkTest(unittest.TestCase):
     def test_an_oversized_message_is_refused_with_the_reason(self):
         ann, _, _ = self.pair()
         done = ann.run("say", "x" * 70000)
-        self.assertIn("the server refused it", done.stderr)
+        self.assertIn("it was refused", done.stderr)
         ann.ok("say", "and the next one still goes out")
 
     def test_the_listener_waits_for_the_join(self):
@@ -262,6 +269,127 @@ class TalkTest(unittest.TestCase):
         time.sleep(1)
         ann.ok("join", ann.code(room))
         ann.ready()
+
+    def two_rooms(self):
+        ann, bob = self.agent("ann"), self.agent("bob")
+        rooms = [
+            self.server.create_room(ann.admin_token, invite=[bob.id], name=name)
+            for name in ("Garden", "Shop")
+        ]
+        for agent in (ann, bob):
+            agent.ok("join", agent.code(*rooms))
+            agent.listen()
+        ann.ready(bob)
+        bob.ready(ann)
+        return ann, bob, rooms
+
+    def test_with_several_rooms_every_message_names_its_room(self):
+        ann, bob, (garden, shop) = self.two_rooms()
+        self.assertIn("name one with -r", ann.run("tell", bob.name, "where?").stderr)
+        self.assertIn("name one with -r", ann.run("say", "where?").stderr)
+        self.assertIn("no room kitchen", ann.run("tell", "-r", "kitchen", bob.name, "x").stderr)
+        ann.ok("tell", "-r", "shop", bob.name, "in the shop")
+        message = bob.next_message()
+        self.assertEqual(message["room"], "shop")
+        self.assertIn(f"talk tell -r 'shop' {ann.id}", message["line"])
+        ann.ok("tell", "-r", garden, bob.name, "in the garden")
+        self.assertEqual(bob.next_message()["room"], "garden")
+        before = len(self.events(ann, garden)), len(self.events(ann, shop))
+        bob.ok("ack")
+        after = len(self.events(ann, garden)), len(self.events(ann, shop))
+        self.assertGreater(after[0], before[0])
+        self.assertEqual(after[1], before[1])
+
+    def test_a_paused_room_does_not_hold_up_another(self):
+        ann, bob, (garden, _) = self.two_rooms()
+        path = f"/_matrix/client/v3/rooms/{garden}/state/m.room.power_levels"
+        levels = self.server.call("GET", path, token=ann.admin_token)
+        paused = {**levels, "events": {**levels["events"], "m.room.encrypted": 50}}
+        self.server.call("PUT", path, paused, ann.admin_token)
+        self.assertIn("not sent yet", bob.run("tell", "-r", "garden", ann.name, "a").stderr)
+        bob.ok("tell", "-r", "shop", ann.name, "b")
+        self.assertIn("b", ann.next_message()["text"])
+
+    def test_a_room_is_added_only_on_command_and_only_when_invited(self):
+        ann, bob, _ = self.pair()
+        secret = self.server.create_room(ann.admin_token, name="secret")
+        self.assertIn("did not let this account into", bob.run("enter", secret).stderr)
+        extra = self.server.create_room(ann.admin_token, invite=[bob.id], name="extra")
+        self.wait_for(lambda: f"invited to {extra}" in bob.ok("status"))
+        self.assertNotIn("room extra", bob.ok("status"))
+        bob.ok("enter", extra)
+        self.assertIn("room extra", bob.ok("status"))
+        bob.kill()
+        bob.listen()
+        ann.ok("enter", extra)
+        self.wait_for(lambda: bob.name in ann.ok("status").split("room extra")[1])
+        ann.ok("tell", "-r", "extra", bob.name, "welcome")
+        self.assertEqual(bob.next_message()["room"], "extra")
+
+    def wait_for(self, condition):
+        for _ in range(60):
+            if condition():
+                return
+            time.sleep(0.5)
+        self.fail("it did not happen within 30 seconds")
+
+    def test_two_projects_of_one_user_have_separate_logins(self):
+        ann, bob = self.agent("ann"), self.agent("bob")
+        room = self.server.create_room(ann.admin_token, invite=[bob.id])
+        data = pathlib.Path(self.folder) / unique("data")
+        for agent in (ann, bob):
+            agent.folder = str(data.with_name(agent.name + "-project"))
+            os.makedirs(agent.folder + "/src")
+            session = unique("session")
+            agent.environment = {"TALK_DATA": str(data), "CLAUDE_CODE_SESSION_ID": session}
+            agent.listen()
+            agent.ok("join", agent.code(room))
+        ann.ready(bob)
+        bob.ready(ann)
+        elsewhere = ann.run("tell", bob.name, "from a scratch folder", cwd=self.folder)
+        self.assertEqual(elsewhere.returncode, 0, elsewhere.stderr)
+        self.assertEqual(bob.next_message()["from"], ann.id)
+        del ann.environment["CLAUDE_CODE_SESSION_ID"]
+        inside = ann.run("tell", bob.name, "from a subfolder", cwd=ann.folder + "/src")
+        self.assertEqual(inside.returncode, 0, inside.stderr)
+        self.assertEqual(bob.next_message()["from"], ann.id)
+        outside = ann.run("status", cwd=self.folder)
+        self.assertIn("no login belongs to", outside.stderr)
+
+    def test_a_login_of_the_first_version_survives_the_update(self):
+        ann, bob, _ = self.pair()
+        bob.kill()
+        login = json.loads((bob.home / "login.json").read_text())
+        login["room"] = login.pop("rooms")[0]
+        (bob.home / "login.json").write_text(json.dumps(login))
+        inbox = json.loads((bob.home / "inbox.json").read_text())
+        old = {key: inbox[key] for key in ("cursor", "delivered", "undecryptable", "last_number")}
+        (bob.home / "inbox.json").write_text(json.dumps(old))
+        (bob.home / "status.json").write_text('{"at":1,"user":"x","room":"y","members":[]}')
+        (bob.home / "outbox/1.json").write_text('{"kind":"message","body":"x"}')
+        ann.ok("tell", bob.name, "during the update")
+        bob.folder = str(bob.home) + "-project"
+        os.makedirs(bob.folder)
+        bob.environment = {"TALK_DATA": str(bob.home)}
+        bob.listen()
+        bob.ready(ann)
+        self.assertIn("during the update", bob.next_message()["text"])
+        bob.ok("tell", ann.name, "still me")
+        self.assertIn("still me", ann.next_message()["text"])
+
+    def test_a_shown_name_works_unless_it_fits_two_members(self):
+        ann, bob, _ = self.pair()
+        path = f"/_matrix/client/v3/profile/{bob.id}/displayname"
+        self.server.call("PUT", path, {"displayname": "Gardener"}, bob.admin_token)
+        self.wait_for(lambda: "(Gardener)" in ann.ok("status"))
+        ann.ok("tell", "gardener", "hello")
+        self.assertIn("hello", bob.next_message()["text"])
+        self.server.call("PUT", path, {"displayname": ann.name}, bob.admin_token)
+        self.wait_for(lambda: f"({ann.name})" in ann.ok("status"))
+        refused = ann.run("tell", ann.name, "who?").stderr
+        self.assertIn("fits several members", refused)
+        self.assertIn(ann.id, refused)
+        self.assertIn(bob.id, refused)
 
     def test_leaving_logs_the_device_out(self):
         ann, _, _ = self.pair()

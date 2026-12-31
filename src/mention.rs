@@ -1,4 +1,25 @@
 use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Member {
+    pub id: String,
+    pub display_name: Option<String>,
+}
+
+impl Member {
+    pub fn describe(&self) -> String {
+        match &self.display_name {
+            Some(name) if name != localpart(&self.id) => format!("{} ({name})", self.id),
+            _ => self.id.clone(),
+        }
+    }
+
+    fn is_called(&self, wanted: &str) -> bool {
+        let shown = self.display_name.as_deref().unwrap_or_default();
+        localpart(&self.id).to_lowercase() == wanted || shown.trim().to_lowercase() == wanted
+    }
+}
 
 pub struct Rendered {
     pub body: String,
@@ -23,20 +44,27 @@ pub fn render(text: &str, to: &[String]) -> Rendered {
     }
 }
 
-pub fn resolve(name: &str, members: &[String]) -> Result<String> {
+pub fn resolve(name: &str, members: &[Member]) -> Result<String> {
     let wanted = name.trim_start_matches('@').to_lowercase();
-    let found: Vec<&String> = members
-        .iter()
-        .filter(|id| id[1..].to_lowercase() == wanted || localpart(id).to_lowercase() == wanted)
-        .collect();
+    if let Some(exact) = members.iter().find(|m| m.id[1..].to_lowercase() == wanted) {
+        return Ok(exact.id.clone());
+    }
+    let found: Vec<&Member> = members.iter().filter(|m| m.is_called(&wanted)).collect();
     match found[..] {
-        [only] => Ok(only.clone()),
+        [only] => Ok(only.id.clone()),
         [] => bail!(
             "not sent: nobody called {name} is in the room. Members: {}",
-            members.join(", ")
+            list(members.iter())
         ),
-        _ => bail!("not sent: {name} fits several members; use the full id, like @name:server"),
+        _ => bail!(
+            "not sent: {name} fits several members, use the id of the one you mean: {}",
+            list(found.into_iter())
+        ),
     }
+}
+
+fn list<'a>(members: impl Iterator<Item = &'a Member>) -> String {
+    members.map(Member::describe).collect::<Vec<_>>().join(", ")
 }
 
 fn localpart(id: &str) -> &str {
@@ -63,22 +91,41 @@ fn escape(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn members() -> Vec<String> {
-        ["@ann:a.org", "@bob:a.org", "@bob:b.org"]
-            .map(String::from)
-            .to_vec()
+    fn members() -> Vec<Member> {
+        [
+            ("@ann:a.org", None),
+            ("@bob:a.org", Some("Bob")),
+            ("@bob:b.org", None),
+            ("@carol:a.org", None),
+            ("@x17:b.org", Some("Carol")),
+            ("@y18:b.org", Some("Dave")),
+        ]
+        .map(|(id, name)| Member {
+            id: id.into(),
+            display_name: name.map(String::from),
+        })
+        .to_vec()
     }
 
     #[test]
-    fn a_short_name_finds_its_member() {
-        assert_eq!(resolve("@Ann", &members()).unwrap(), "@ann:a.org");
-        assert_eq!(resolve("bob:b.org", &members()).unwrap(), "@bob:b.org");
+    fn a_short_name_a_shown_name_or_an_id_finds_its_member() {
+        for (name, id) in [
+            ("@Ann", "@ann:a.org"),
+            ("bob:b.org", "@bob:b.org"),
+            ("dave", "@y18:b.org"),
+            ("@carol:a.org", "@carol:a.org"),
+        ] {
+            assert_eq!(resolve(name, &members()).unwrap(), id);
+        }
     }
 
     #[test]
-    fn an_unknown_or_ambiguous_name_is_refused() {
-        assert!(resolve("carol", &members()).is_err());
+    fn a_name_that_fits_two_members_is_refused_and_lists_both() {
+        let error = resolve("carol", &members()).unwrap_err().to_string();
+        assert!(error.contains("@carol:a.org"), "{error}");
+        assert!(error.contains("@x17:b.org (Carol)"), "{error}");
         assert!(resolve("bob", &members()).is_err());
+        assert!(resolve("eve", &members()).is_err());
     }
 
     #[test]

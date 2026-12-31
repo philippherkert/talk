@@ -1,7 +1,7 @@
 [
   {
     "name": "room",
-    "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/talk\" listen",
+    "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/talk\" listen --project \"${CLAUDE_PROJECT_DIR}\"",
     "description": "messages from the chat room"
   }
 ]
