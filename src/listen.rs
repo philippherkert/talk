@@ -27,6 +27,7 @@ use crate::{
     home::{Home, Status, unix_now},
     homes::Homes,
     inbox::{Inbox, Message, addressed_message},
+    log::{self, Log},
     mention::Member,
     outbox::{Item, Outbox},
     pause,
@@ -174,7 +175,9 @@ impl Listener<'_> {
     fn take(&self, inbox: &mut Inbox, room: &RoomId, event: TimelineEvent) -> Result<()> {
         match &event.kind {
             TimelineEventKind::Decrypted(plain) => {
-                self.offer(inbox, room, &plain.event.deserialize_as_unchecked()?)
+                let event = plain.event.deserialize_as_unchecked()?;
+                let number = self.offer(inbox, room, &event)?;
+                self.write_down(&event, room, number)
             }
             TimelineEventKind::UnableToDecrypt { event, .. } => {
                 inbox.hold(room.as_str(), event.deserialize_as_unchecked()?, unix_now());
@@ -184,15 +187,16 @@ impl Listener<'_> {
         }
     }
 
-    fn offer(&self, inbox: &mut Inbox, room: &RoomId, event: &Value) -> Result<()> {
+    fn offer(&self, inbox: &mut Inbox, room: &RoomId, event: &Value) -> Result<Option<u64>> {
         let Some(mut message) = addressed_message(event, &self.account.user, inbox.last_number + 1)
         else {
-            return Ok(());
+            return Ok(None);
         };
         if !inbox.is_new(&message.id) {
-            return Ok(());
+            return Ok(None);
         }
         message.room = self.label_if_several(room);
+        message.room_id = Some(room.to_string());
         self.archive.put(&message)?;
         print_message(&message)?;
         inbox.remember(&message, room.as_str());
@@ -202,7 +206,16 @@ impl Listener<'_> {
             event: message.id,
             key: "👀".into(),
         })?;
-        Ok(())
+        Ok(Some(message.number))
+    }
+
+    fn write_down(&self, event: &Value, room: &RoomId, number: Option<u64>) -> Result<()> {
+        let Some(entry) = log::entry(event, room.as_str(), number) else {
+            return Ok(());
+        };
+        let mut log = Log::load(self.home)?;
+        log.add(entry);
+        log.save(self.home)
     }
 
     async fn retry_undecryptable(&self, inbox: &mut Inbox) -> Result<()> {

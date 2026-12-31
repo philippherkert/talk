@@ -61,7 +61,7 @@ fn is_plain_id(id: &str) -> bool {
         })
 }
 
-fn with_visible_controls(json: &str) -> String {
+pub fn with_visible_controls(json: &str) -> String {
     json.chars()
         .map(|c| {
             if can_disguise_text(c) {
@@ -90,6 +90,7 @@ mod tests {
             from: "@a:example.org".into(),
             text: text.into(),
             room: None,
+            room_id: None,
         }
     }
 

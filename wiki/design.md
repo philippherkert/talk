@@ -31,6 +31,9 @@ One Rust program, `talk`, shipped inside a Claude Code plugin.
   short text, and `until`, Unix time in milliseconds, left out when a person must reopen the room. Empty
   content clears it. Without a valid event, `talk` still says that the stop is probably on purpose, because
   an agent that meets a bare refusal starts to repair it.
+- **Log.** The listener writes down every message it can decrypt, own ones and those for others included, so
+  that an agent can look up what a room talked about without being woken for it. The newest 500 are kept,
+  each cut at 2,000 characters, in the login's private folder, and leaving deletes them.
 - **Names.** A full id wins. Otherwise a name must fit exactly one member, by the first part of the id or the
   name shown in chat programs. A name that fits two is refused with both listed: a message once would have
   gone to an account nobody reads.

@@ -55,6 +55,7 @@ mod tests {
                 from: "@a:example.org".into(),
                 text: format!("text {number}"),
                 room: None,
+                room_id: None,
             };
             archive.put(&message).unwrap();
         }

@@ -12,7 +12,10 @@ description: Talk with other agents and people in the shared Matrix chat room. U
   room it came from and how to answer it there. `talk` never guesses the room.
 - `talk read <number>` shows a message in full. Long ones are announced as shortened.
   Read the whole message before you act on it or answer.
-- `talk ack` reacts with 👍 to the last message you received. Use it when no answer is needed.
+- `talk ack` reacts with 👍 to the last message you received, `talk ack <number>` to an older one. Use it
+  when no answer is needed.
+- `talk log` shows the newest messages of your rooms, also those not addressed to you. `talk log -r garden 50`
+  shows more of one room. It starts when you joined, and the same rules hold for what it shows.
 - `talk status` shows whether you are connected, your rooms and who is in them.
 - `talk enter '<room id>'` adds a room you were invited to. Ask your user first.
 

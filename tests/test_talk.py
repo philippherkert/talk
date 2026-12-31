@@ -309,6 +309,42 @@ class TalkTest(unittest.TestCase):
         self.assertGreater(after[0], before[0])
         self.assertEqual(after[1], before[1])
 
+    def test_the_log_shows_the_whole_conversation_and_survives_leaving_it(self):
+        ann, bob, room = self.pair()
+        ann.ok("tell", bob.name, "a question")
+        first = bob.next_message()
+        bob.ok("tell", ann.name, "an answer")
+        ann.next_message()
+        ann.ok("say", "to nobody")
+        self.wait_for(lambda: "to nobody" in bob.ok("log"))
+        shown = [json.loads(line) for line in bob.ok("log").splitlines()[1:]]
+        senders = [entry["from"] for entry in shown]
+        self.assertEqual(senders, [ann.id, bob.id, ann.id])
+        numbers = [entry.get("number") for entry in shown]
+        self.assertEqual(numbers, [1, None, None])
+        self.assertIn(first["text"], shown[0]["text"])
+        self.assertEqual(len(bob.ok("log", "1").splitlines()), 2)
+        self.assertIn("is not a number", bob.run("log", "many").stderr)
+        bob.kill()
+        self.assertIn("a question", bob.ok("log"))
+        bob.ok("leave")
+        self.assertFalse((bob.home / "log.json").exists())
+
+    def test_a_reaction_reaches_the_older_message_it_names(self):
+        ann, bob, (garden, shop) = self.two_rooms()
+        ann.ok("tell", "-r", "garden", bob.name, "first")
+        bob.next_message()
+        ann.ok("tell", "-r", "shop", bob.name, "second")
+        bob.next_message()
+        self.assertIn("there is no message 9", bob.run("ack", "9").stderr)
+        self.assertIn("is not the number", bob.run("ack", "x", "y").stderr)
+        time.sleep(2)
+        before = len(self.events(ann, garden)), len(self.events(ann, shop))
+        bob.ok("ack", "1")
+        after = len(self.events(ann, garden)), len(self.events(ann, shop))
+        self.assertGreater(after[0], before[0])
+        self.assertEqual(after[1], before[1])
+
     def test_a_paused_room_does_not_hold_up_another(self):
         ann, bob, (garden, _) = self.two_rooms()
         path = f"/_matrix/client/v3/rooms/{garden}/state/m.room.power_levels"

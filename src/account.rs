@@ -89,7 +89,7 @@ pub async fn leave(home: &Home) -> Result<()> {
             eprintln!("the server did not confirm the logout: {error}");
         }
     }
-    for name in [LOGIN, INBOX, "status.json"] {
+    for name in [LOGIN, INBOX, "status.json", crate::log::FILE] {
         let path = home.path(name);
         if path.exists() {
             std::fs::remove_file(path)?;

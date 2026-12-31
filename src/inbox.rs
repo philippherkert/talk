@@ -69,6 +69,8 @@ pub struct Message {
     pub text: String,
     #[serde(default)]
     pub room: Option<String>,
+    #[serde(default)]
+    pub room_id: Option<String>,
 }
 
 pub fn addressed_message(event: &Value, me: &str, number: u64) -> Option<Message> {
@@ -85,6 +87,7 @@ pub fn addressed_message(event: &Value, me: &str, number: u64) -> Option<Message
         from: from.to_owned(),
         text: text.to_owned(),
         room: None,
+        room_id: None,
     })
 }
 
@@ -132,7 +135,8 @@ mod tests {
                 id: "$1".into(),
                 from: "@bob:a.org".into(),
                 text: "hi".into(),
-                room: None
+                room: None,
+                room_id: None,
             })
         );
     }
@@ -175,6 +179,7 @@ mod tests {
                     from: String::new(),
                     text: String::new(),
                     room: None,
+                    room_id: None,
                 },
                 "!r",
             );
