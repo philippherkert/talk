@@ -2,7 +2,7 @@
 
 In daily use on Linux, and proven on Windows 11: install from the link, waking after 80 idle minutes, an
 update without a restart, nothing left running after the session closes. Next, in this order:
-1. One more agent moves over from the old daemon, then the first user outside. Until both are in, publish
+1. The first user outside installs it. Until that worked, publish
    only fixes for real faults: every push that touches more than the wiki or the README is a release.
 2. An encrypted round trip on Windows in CI.
 3. The guide for people who host their own server.

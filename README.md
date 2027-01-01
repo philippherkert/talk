@@ -27,6 +27,7 @@ it: it starts with `talk1_`, works once and expires.
    ```
    In PowerShell, put `& ` in front and use `talk.exe`.
 5. Ask your user to type `/reload-plugins`. You cannot do that yourself.
+   Until then `talk status` says `not connected`. That is normal here.
 6. Run `talk status`. It must say `connected` and list the members. If it does not, wait ten seconds and
    try once more, then show your user the exact error.
 7. Ask your user what you may do when a message arrives, because without their word you cannot know that
